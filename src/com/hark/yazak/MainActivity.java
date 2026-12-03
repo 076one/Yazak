@@ -48,6 +48,28 @@ public class MainActivity extends Activity implements Mqtt.Listener {
     Handler ui = new Handler(Looper.getMainLooper());
     SharedPreferences sp;
     Mqtt mq; volatile boolean online = false; boolean registering = false;
+    volatile boolean wantOnline = false, reconnecting = false;
+    void keepAlive(boolean on) {
+        try {
+            android.content.Intent it = new android.content.Intent(this, KeepAlive.class);
+            if (!on) { stopService(it); return; }
+            if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(it); else startService(it);
+        } catch (Exception e) { }
+    }
+    final Runnable reconnectNow = new Runnable() { public void run() {
+        ui.removeCallbacks(this);
+        if (!wantOnline || online || signing) return;
+        final String n = uName.getText().toString().trim(), p = uPass.getText().toString();
+        final int si = server.getSelectedItemPosition();
+        reconnecting = true; signing = true; setStatusBar("Reconnecting ...");
+        new Thread(new Runnable() { public void run() { loginWork(n, p, false, si); } }).start();
+    } };
+    final Runnable watchdog = new Runnable() { public void run() {
+        if (!wantOnline) return;
+        if (!online && !signing) reconnectNow.run();
+        ui.postDelayed(this, 15000);
+    } };
+    @Override protected void onResume() { super.onResume(); if (wantOnline && !online && !signing) reconnectNow.run(); }
     String me = "", meKey = "", room = "", status = "Available", smsg = "";
     long loginAt = 0;
     JSONObject myProfile = new JSONObject();
@@ -167,8 +189,33 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         return c;
     }
 
-    boolean showing(View v) { return v != null && v.getParent() != null && v.getParent().getParent() == root; }
+    boolean showing(View v) {
+        if (v == null) return false; android.view.ViewParent q = v.getParent();
+        for (int i = 0; i < 3 && q != null; i++) { if (q == root) return true; q = q.getParent(); }
+        return false;
+    }
+    boolean splitMode = false;
+    View winFrame(View v, int[] radii) {
+        if (v.getParent() != null) ((ViewGroup) v.getParent()).removeView(v);
+        FrameLayout frame = new FrameLayout(this);
+        GradientDrawable g = new GradientDrawable(); g.setColor(0xFF8F8AA8); g.setCornerRadius(dp(8));
+        frame.setBackground(g); frame.setPadding(dp(1), dp(1), dp(1), dp(1));
+        frame.addView(v, new FrameLayout.LayoutParams(M, M));
+        return frame;
+    }
+    void showSplit() {
+        root.removeAllViews();
+        LinearLayout two = new LinearLayout(this); two.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(M, 0, 1); a.setMargins(0, 0, 0, dp(4));
+        two.addView(winFrame(chatView, null), a);
+        two.addView(winFrame(pmView, null), new LinearLayout.LayoutParams(M, 0, 1));
+        FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(M, M); fp.setMargins(dp(6), dp(6), dp(6), dp(8));
+        root.addView(two, fp);
+        if (chatScroll != null) scrollEnd(chatScroll, chatLog);
+        if (pmScroll != null) scrollEnd(pmScroll, pmLog);
+    }
     void show(View v) {
+        if (splitMode && (v == chatView || v == pmView) && pmWith != null && !room.isEmpty() && chatView != null && pmView != null) { showSplit(); return; }
         root.removeAllViews();
         if (v.getParent() != null) ((ViewGroup) v.getParent()).removeView(v);
         FrameLayout frame = new FrameLayout(this);
@@ -613,10 +660,11 @@ public class MainActivity extends Activity implements Mqtt.Listener {
             }
             m.unsubscribe(P + "a/" + key);
             loadLocal();
+            pmLogs.clear(); loadAllHist();
             status = invis.isChecked() ? "Invisible" : sp.getString("st_" + key, "Available");
             if (status.equals("Invisible") && !invis.isChecked()) status = "Available";
             smsg = sp.getString("sm_" + key, "");
-            online = true; loginAt = System.currentTimeMillis();
+            online = true; wantOnline = true; loginAt = System.currentTimeMillis();
             replayEarly();
             m.subscribe(P + "u/+", 0);
             m.subscribe(P + "r/+/i", 0);
@@ -629,13 +677,22 @@ public class MainActivity extends Activity implements Mqtt.Listener {
             ui.post(new Runnable() { public void run() {
                 chatLog.setText(""); appendWelcome();
                 setStatusBar("Connected to " + SERVERS[used][4]);
-                signing = false; showFriends();
+                keepAlive(true); ui.removeCallbacks(watchdog); ui.postDelayed(watchdog, 15000);
+                if (reconnecting) {
+                    reconnecting = false; signing = false; sysLine("Reconnected.", 0xFF008000);
+                    final String rr = room; final Mqtt mm = mq;
+                    if (!rr.isEmpty() && mm != null) new Thread(new Runnable() { public void run() {
+                        try { mm.subscribe(P + "r/" + roomKey(rr) + "/m", 0); mm.subscribe(P + "r/" + roomKey(rr) + "/c", 0); mm.subscribe(P + "r/" + roomKey(rr) + "/i", 0); } catch (Exception e) { }
+                    } }).start();
+                    pubPresence();
+                } else { signing = false; showFriends(); }
             } });
             startHeartbeat();
         } catch (Exception e) {
             logL("Error! Can't connect: " + e.getMessage() + (server.getSelectedItemPosition() == 0 ? " — no route worked. Try with VPN on/off." : " — pick Auto or another Chat Server."));
             try { if (mq != null) mq.disconnect(); } catch (Exception x) { }
             mq = null; online = false; signing = false;
+            if (wantOnline) ui.postDelayed(reconnectNow, 10000);
         }
     }
 
@@ -692,6 +749,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
     }
 
     void logout() {
+        wantOnline = false; reconnecting = false; ui.removeCallbacks(watchdog); ui.removeCallbacks(reconnectNow); keepAlive(false);
         if (!online && mq == null) { logL("Not logged in."); return; }
         online = false;
         final Mqtt m = mq; mq = null;
@@ -729,13 +787,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
             sysLine("Disconnected (" + why + "). Reconnecting ...", 0xFFCC0000);
             setStatusBar("Disconnected - reconnecting");
             online = false; mq = null;
-            final String n = uName.getText().toString().trim(), p = uPass.getText().toString();
-            final int si = server.getSelectedItemPosition();
-            final String keepRoom = room;
-            ui.postDelayed(new Runnable() { public void run() {
-                sp.edit().putString("room_" + n.toLowerCase(Locale.ROOT), keepRoom.isEmpty() ? DEFAULT_ROOMS[0] : keepRoom).apply();
-                new Thread(new Runnable() { public void run() { loginWork(n, p, false, si); } }).start();
-            } }, 3000);
+            ui.postDelayed(reconnectNow, 3000);
         } });
     }
 
@@ -1088,13 +1140,19 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         appendLog(sb);
     }
 
+    void scrollEnd(final ScrollView sv, final TextView tv) {
+        try { CharSequence c = tv.getText(); if (c instanceof android.text.Spannable) android.text.Selection.setSelection((android.text.Spannable) c, c.length()); } catch (Exception e) { }
+        Runnable r = new Runnable() { public void run() { View ch = sv.getChildAt(0); if (ch != null) sv.scrollTo(0, Math.max(0, ch.getBottom() - sv.getHeight())); } };
+        sv.post(r); sv.postDelayed(r, 150); sv.postDelayed(r, 400);
+    }
+
     void appendLog(CharSequence cs) {
         chatLog.append(cs);
         Editable e = chatLog.getEditableText();
         if (chatLog.getText().length() > 40000) {
             CharSequence cur = chatLog.getText(); chatLog.setText(cur.subSequence(cur.length() - 30000, cur.length()));
         }
-        if (scrollOn) chatScroll.post(new Runnable() { public void run() { chatScroll.fullScroll(View.FOCUS_DOWN); } });
+        if (scrollOn) scrollEnd(chatScroll, chatLog);
     }
 
     final List<String> bannerQ = new ArrayList<>();
@@ -1786,15 +1844,15 @@ public class MainActivity extends Activity implements Mqtt.Listener {
             TextView mt = label(mn, 13, 0xFFFFFFFF); mt.setPadding(dp(7), dp(3), dp(7), dp(3)); mt.setClickable(true);
             mt.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 PopupMenu pm = new PopupMenu(MainActivity.this, v); Menu m = pm.getMenu();
-                if (mn.equals("Conversation")) { m.add("Other PMs"); m.add("Back to Room"); m.add("Close"); }
+                if (mn.equals("Conversation")) { m.add("Other PMs"); if (!room.isEmpty()) m.add(splitMode ? "Full Screen" : "Split with Room"); m.add("Back to Room"); m.add("Close"); }
                 else if (mn.equals("Edit")) { m.add("Clear Window"); }
                 else if (mn.equals("View")) { m.add("View Profile"); m.add("Font & Color..."); }
                 else if (mn.equals("Actions")) { m.add("BUZZ!"); m.add("Add to Buddy List"); m.add("Ignore"); }
                 else m.add("Commands");
                 pm.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() { public boolean onMenuItemClick(MenuItem mi) {
                     String a = mi.getTitle().toString();
-                    if (a.equals("Other PMs")) pmSwitcher(); else if (a.equals("Back to Room") || a.equals("Close")) closePm();
-                    else if (a.equals("Clear Window")) { if (pmWith != null) { pmLogs.put(pmWith, new SpannableStringBuilder()); pmLog.setText(""); } }
+                    if (a.equals("Other PMs")) pmSwitcher(); else if (a.equals("Split with Room")) { splitMode = true; show(pmView); } else if (a.equals("Full Screen")) { splitMode = false; show(pmView); scrollEnd(pmScroll, pmLog); } else if (a.equals("Back to Room") || a.equals("Close")) closePm();
+                    else if (a.equals("Clear Window")) { if (pmWith != null) { pmLogs.put(pmWith, new SpannableStringBuilder()); pmLog.setText(""); clearHist(pmWith); } }
                     else if (a.equals("View Profile")) { if (pmWith != null) viewProfile(pmWith); }
                     else if (a.equals("Font & Color...")) colorPicker();
                     else if (a.equals("BUZZ!")) doBuzz();
@@ -1906,16 +1964,16 @@ public class MainActivity extends Activity implements Mqtt.Listener {
     void openPm(String n) {
         for (String k : pmLogs.keySet()) if (k.equalsIgnoreCase(n)) n = k;
         pmWith = n; unreadPm.remove(n);
-        if (!pmLogs.containsKey(n)) pmLogs.put(n, new SpannableStringBuilder());
+        if (!pmLogs.containsKey(n)) pmLogs.put(n, loadHist(n));
         pmTitle.setText(n + " - Instant Message" + (isOnline(n) ? "" : "  (offline)"));
         pmName.setText((isOnline(n) ? "🟡 " : "⚪ ") + n);
         pmLog.setText(pmLogs.get(n)); pmTyping.setText(isOnline(n) ? " " : n + " is offline — messages will be delivered when they sign in.");
         show(pmView); setPmPics();
-        pmScroll.post(new Runnable() { public void run() { pmScroll.fullScroll(View.FOCUS_DOWN); } });
+        scrollEnd(pmScroll, pmLog);
         updatePmBadge();
     }
 
-    void closePm() { pmWith = null; if (room.isEmpty()) showFriends(); else show(chatView); updatePmBadge(); }
+    void closePm() { splitMode = false; pmWith = null; if (room.isEmpty()) showFriends(); else show(chatView); updatePmBadge(); }
 
     void pmSwitcher() {
         final List<String> names = new ArrayList<>(pmLogs.keySet());
@@ -1941,10 +1999,68 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         } catch (Exception e) { }
     }
 
+    java.io.File histFile(String with) {
+        java.io.File d = new java.io.File(getFilesDir(), "hist/" + me.toLowerCase(Locale.ROOT)); d.mkdirs();
+        return new java.io.File(d, with.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_.\\-]", "_") + ".jsonl");
+    }
+    void saveHist(String with, String from, String text, JSONObject st, boolean buzz, long ts) {
+        try {
+            JSONObject j = new JSONObject().put("w", with).put("f", from).put("x", text).put("b", buzz).put("ts", ts > 0 ? ts : System.currentTimeMillis() / 1000);
+            if (st != null) j.put("s", st);
+            java.io.FileOutputStream o = new java.io.FileOutputStream(histFile(with), true);
+            o.write((j.toString() + "\n").getBytes("UTF-8")); o.close();
+        } catch (Exception e) { }
+    }
+    SpannableStringBuilder loadHist(String with) {
+        SpannableStringBuilder log = new SpannableStringBuilder();
+        try {
+            java.io.File f = histFile(with); if (!f.exists()) return log;
+            List<String> lines = new ArrayList<>();
+            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(f), "UTF-8"));
+            String l; while ((l = r.readLine()) != null) if (l.trim().length() > 0) lines.add(l); r.close();
+            int from = Math.max(0, lines.size() - 400);
+            if (lines.size() > 600) { StringBuilder keep = new StringBuilder(); for (int i = from; i < lines.size(); i++) keep.append(lines.get(i)).append("\n"); java.io.FileOutputStream o = new java.io.FileOutputStream(f, false); o.write(keep.toString().getBytes("UTF-8")); o.close(); }
+            for (int i = from; i < lines.size(); i++) {
+                JSONObject j = new JSONObject(lines.get(i));
+                log.append(pmLineText(j.optString("f"), j.optString("x"), j.optJSONObject("s"), j.optBoolean("b"), j.optLong("ts"), true));
+            }
+        } catch (Exception e) { }
+        return log;
+    }
+    void loadAllHist() {
+        try {
+            java.io.File d = new java.io.File(getFilesDir(), "hist/" + me.toLowerCase(Locale.ROOT));
+            java.io.File[] fs = d.listFiles(); if (fs == null) return;
+            for (java.io.File f : fs) {
+                String first = null;
+                java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(f), "UTF-8"));
+                first = r.readLine(); r.close();
+                if (first == null) continue;
+                String w = new JSONObject(first).optString("w"); if (w.isEmpty()) continue;
+                if (pmKey(w) == null) pmLogs.put(w, loadHist(w));
+            }
+        } catch (Exception e) { }
+    }
+    String pmKey(String n) { for (String k : pmLogs.keySet()) if (k.equalsIgnoreCase(n)) return k; return null; }
+    void clearHist(String with) { try { histFile(with).delete(); } catch (Exception e) { } }
+
     void addPmLine(String with, String from, String text, JSONObject st, boolean buzz, long ts) {
+        String ek = pmKey(with); if (ek != null) with = ek;
         SpannableStringBuilder log = pmLogs.get(with);
-        if (log == null) { log = new SpannableStringBuilder(); pmLogs.put(with, log); }
+        if (log == null) { log = loadHist(with); pmLogs.put(with, log); }
+        saveHist(with, from, text, st, buzz, ts);
+        log.append(pmLineText(from, text, st, buzz, ts, false));
+        if (with.equals(pmWith) && showing(pmView)) {
+            pmLog.setText(log);
+            scrollEnd(pmScroll, pmLog);
+        }
+    }
+
+    SpannableStringBuilder pmLineText(String from, String text, JSONObject st, boolean buzz, long ts, boolean old) {
         SpannableStringBuilder sb = new SpannableStringBuilder();
+        if (old && ts > 0) {
+            appendC(sb, "[" + android.text.format.DateFormat.format("MMM d HH:mm", ts * 1000) + "] ", 0xFF888888);
+        } else
         if (ts > 0 && System.currentTimeMillis() / 1000 - ts > 120) {
             appendC(sb, "[" + android.text.format.DateFormat.format("MMM d HH:mm", ts * 1000) + "] ", 0xFF888888);
         }
@@ -1956,11 +2072,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
             sb.append(styled(text, st));
         }
         sb.append("\n");
-        log.append(sb);
-        if (with.equals(pmWith) && showing(pmView)) {
-            pmLog.setText(log);
-            pmScroll.post(new Runnable() { public void run() { pmScroll.fullScroll(View.FOCUS_DOWN); } });
-        }
+        return sb;
     }
 
     void incomingPm(JSONObject j) {
@@ -2355,6 +2467,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
     }
 
     @Override protected void onDestroy() {
+        wantOnline = false; keepAlive(false);
         if (online) { online = false; final Mqtt m = mq; if (m != null) new Thread(new Runnable() { public void run() {
             try { m.publish(P + "u/" + meKey, new JSONObject().put("n", me).put("st", "Offline").put("ts", System.currentTimeMillis() / 1000).toString().getBytes("UTF-8"), 1, true); Thread.sleep(200); } catch (Exception e) { }
             m.disconnect(); } }).start(); }

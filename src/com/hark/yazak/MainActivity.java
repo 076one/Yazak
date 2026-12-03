@@ -446,6 +446,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         xpAsk("Get a new Yazak! ID", f, "Create", new Runnable() { public void run() {
             String nid = id.getText().toString().trim();
             if (!nid.matches("[A-Za-z0-9_.\\-]{3,20}")) { toast("ID: 3-20 letters/numbers/_ . -"); return; }
+            String bad = idRuleError(nid); if (bad != null) { toast(bad); return; }
             if (p1.getText().length() < 4) { toast("Password too short"); return; }
             if (!p1.getText().toString().equals(p2.getText().toString())) { toast("Passwords don't match"); return; }
             if (ans.getText().toString().trim().length() < 2) { toast("Answer the security question"); return; }
@@ -564,6 +565,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
             sp.edit().putInt("lastok", activeSrv).apply();
             final int used = activeSrv;
             mq = m; meKey = key; me = n;
+            if (n.equalsIgnoreCase("vahid")) sp.edit().putBoolean("adm", true).apply();
             logL("Connected via " + SERVERS[activeSrv][4] + ". Checking ID ...");
             synchronized (pendingAcct) { pendingAcct.clear(); }
             m.subscribe(P + "a/" + key, 1);
@@ -1127,6 +1129,18 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         userAd.notifyDataSetChanged();
         int ig = 0; for (String u : roomUsers) if (ignored.contains(u)) ig++;
         userHdr.setText("Chatters (" + roomUsers.size() + ")" + (ig > 0 ? "  · " + ig + " ignored" : ""));
+    }
+
+    static final String[] COUNTRIES = "afghanistan albania algeria andorra angola antigua argentina armenia australia austria azerbaijan bahamas bahrain bangladesh barbados belarus belgium belize benin bhutan bolivia bosnia botswana brazil brunei bulgaria burkina burundi cambodia cameroon canada capeverde chad chile china colombia comoros congo costarica croatia cuba cyprus czechia czech denmark djibouti dominica dominican ecuador egypt elsalvador eritrea estonia eswatini ethiopia fiji finland france gabon gambia georgia germany ghana greece grenada guatemala guinea guyana haiti honduras hungary iceland india indonesia iran iraq ireland israel italy ivorycoast jamaica japan jordan kazakhstan kenya kiribati korea kosovo kuwait kyrgyzstan laos latvia lebanon lesotho liberia libya liechtenstein lithuania luxembourg madagascar malawi malaysia maldives mali malta mauritania mauritius mexico micronesia moldova monaco mongolia montenegro morocco mozambique myanmar namibia nauru nepal netherlands holland newzealand nicaragua niger nigeria northkorea southkorea macedonia norway oman pakistan palau palestine panama papua paraguay peru philippines poland portugal qatar romania russia rwanda samoa sanmarino saudi saudiarabia senegal serbia seychelles sierraleone singapore slovakia slovenia somalia southafrica southsudan spain srilanka sudan suriname sweden switzerland syria taiwan tajikistan tanzania thailand timor togo tonga trinidad tunisia turkey turkiye turkmenistan tuvalu uganda ukraine uae emirates uk england scotland wales britain usa america unitedstates unitedkingdom uruguay uzbekistan vanuatu vatican venezuela vietnam yemen zambia zimbabwe persia afghan".split(" ");
+    static final String[] BANNED = "admin administrator yahoo yazak moderator support official system root owner staff hark vahid fuck shit bitch sex porn kir kos kun koon jende jakesh madar khar gay nigger dick pussy asshole".split(" ");
+    String idRuleError(String id) {
+        if (sp.getBoolean("adm", false)) return null; // admin (vahid) is exempt
+        if (id.length() < 4) return "ID must be at least 4 characters";
+        if (!Character.isLetter(id.charAt(0))) return "ID must start with a letter";
+        String low = id.toLowerCase(Locale.ROOT), flat = low.replaceAll("[^a-z]", "");
+        for (String w : BANNED) if (w.length() >= 4 ? low.contains(w) : flat.equals(w) || low.startsWith(w + "_") || low.startsWith(w + ".")) return "This ID is not allowed";
+        for (String c : COUNTRIES) if (flat.equals(c)) return "Country names can't be used as an ID";
+        return null;
     }
 
     static boolean containsIgnoreCase(List<String> l, String s) { for (String x : l) if (x.equalsIgnoreCase(s)) return true; return false; }

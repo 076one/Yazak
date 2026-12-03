@@ -1,5 +1,6 @@
 package com.hark.yazak;
 
+import android.animation.*;
 import android.app.*;
 import android.content.*;
 import android.graphics.*;
@@ -82,7 +83,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         bold = sp.getBoolean("b", false); italic = sp.getBoolean("i", false); underline = sp.getBoolean("u", false);
         color = sp.getInt("color", 0xFF0000CC); fsize = sp.getInt("fs", 15); sounds = sp.getBoolean("snd", true);
         showArrive = sp.getBoolean("arr", true);
-        fetchEmoticons();
+        fetchEmoticons(); checkUpdate(false);
         try { tone = new ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80); } catch (Exception e) { }
         getWindow().setStatusBarColor(0xFF5B5675);
         root = new FrameLayout(this);
@@ -126,11 +127,11 @@ public class MainActivity extends Activity implements Mqtt.Listener {
 
     View titleBar(String t, final TextView[] out, View.OnClickListener close) {
         LinearLayout bar = row();
-        bar.setBackground(grad(new int[]{0xFFF3F1F9, 0xFFDDD9EC, 0xFFCFCAE3}, 0, 0, 0));
+        bar.setBackground(grad(new int[]{0xFF8A4FB5, 0xFF6B2C91, 0xFF5B2380}, 0, 0, 0));
         bar.setPadding(dp(6), dp(5), dp(4), dp(5));
         ImageView icon = new ImageView(this); icon.setImageDrawable(emoDrawable(":)", dp(18), false));
         bar.addView(icon, mar(lp(dp(20), dp(20), 0), 0, 0, 6, 0));
-        TextView tv = label(t, 14.5f, 0xFF1E1E1E); tv.setTypeface(Typeface.DEFAULT_BOLD); tv.setSingleLine(true);
+        TextView tv = label(t, 14.5f, 0xFFFFFFFF); tv.setTypeface(Typeface.DEFAULT_BOLD); tv.setSingleLine(true);
         tv.setEllipsize(TextUtils.TruncateAt.END);
         bar.addView(tv, lp(0, W, 1)); if (out != null) out[0] = tv;
         if (close != null) {
@@ -165,6 +166,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         return c;
     }
 
+    boolean showing(View v) { return v != null && v.getParent() != null && v.getParent().getParent() == root; }
     void show(View v) {
         root.removeAllViews();
         if (v.getParent() != null) ((ViewGroup) v.getParent()).removeView(v);
@@ -193,7 +195,23 @@ public class MainActivity extends Activity implements Mqtt.Listener {
     // ---------- LOGIN (Yazak Status window) ----------
     EditText uName, uPass; CheckBox remember, invis, autoJoin; Spinner server;
 
-    ImageView bigLogo;
+    ImageView bigLogo, coinV; volatile boolean signing; ValueAnimator coinAnim;
+
+    // YM9 sign-in animation: the silver smiley coin flips while signing in
+    void spinCoin(final int times) {
+        if (coinV == null) return;
+        if (coinAnim != null) coinAnim.cancel();
+        coinV.setRotation(0);
+        coinAnim = ValueAnimator.ofFloat(0f, 360f); coinAnim.setDuration(900);
+        coinAnim.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+        if (times <= 0) { coinAnim.setRepeatCount(ValueAnimator.INFINITE); coinAnim.setInterpolator(new android.view.animation.LinearInterpolator()); }
+        else coinAnim.setRepeatCount(times - 1);
+        coinAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() { public void onAnimationUpdate(ValueAnimator a) {
+            if (times <= 0 && (!signing || online)) { a.cancel(); coinV.setRotation(0); if (online) spinCoin(1); return; }
+            coinV.setRotation((Float) a.getAnimatedValue()); } });
+        coinAnim.start();
+    }
+
 
     TextView menuText(String t, View.OnClickListener l) {
         TextView v = label(t, 13, 0xFF000000); v.setPadding(dp(8), dp(4), dp(8), dp(4)); v.setClickable(true); v.setOnClickListener(l);
@@ -202,32 +220,49 @@ public class MainActivity extends Activity implements Mqtt.Listener {
     }
 
     Bitmap yLogo(int w) {
-        int h = Math.round(w * 0.78f);
+        int h = Math.round(w * 0.92f);
         Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); Canvas c = new Canvas(b);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        // purple speech bubble
-        float bw = w * 0.66f, bh = h * 0.62f;
-        p.setShader(new LinearGradient(0, 0, 0, bh, 0xFF8A2BB8, 0xFF5E0F8C, Shader.TileMode.CLAMP));
-        c.drawOval(new RectF(0, h * 0.06f, bw, h * 0.06f + bh), p);
-        Path tail = new Path(); tail.moveTo(bw * 0.25f, h * 0.06f + bh * 0.85f); tail.lineTo(bw * 0.12f, h * 0.06f + bh * 1.12f); tail.lineTo(bw * 0.45f, h * 0.06f + bh * 0.95f); tail.close();
-        c.drawPath(tail, p); p.setShader(null);
+        int PUR = 0xFF7D0FA0;
+        // flat purple speech bubble (YM9)
+        RectF ov = new RectF(0, h * 0.08f, w * 0.80f, h * 0.66f);
+        p.setColor(PUR); c.drawOval(ov, p);
+        Path tail = new Path(); tail.moveTo(w * 0.12f, h * 0.55f); tail.lineTo(w * 0.04f, h * 0.73f); tail.lineTo(w * 0.30f, h * 0.63f); tail.close(); c.drawPath(tail, p);
         // Y
-        p.setColor(0xFFFFFFFF); p.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD)); p.setTextSize(bh * 0.78f); p.setTextAlign(Paint.Align.CENTER);
-        c.drawText("Y", bw * 0.47f, h * 0.06f + bh * 0.76f, p);
-        // exclamation
-        p.setColor(0xFF7B1FA2);
-        Path ex = new Path(); ex.moveTo(w * 0.70f, 0); ex.lineTo(w * 0.86f, 0); ex.lineTo(w * 0.77f, h * 0.44f); ex.lineTo(w * 0.69f, h * 0.44f); ex.close(); c.drawPath(ex, p);
-        c.drawOval(new RectF(w * 0.665f, h * 0.48f, w * 0.745f, h * 0.58f), p);
-        // silver smiley coin
-        float cx = w * 0.69f, cy = h * 0.68f, r = w * 0.20f;
-        p.setShader(new RadialGradient(cx - r * 0.3f, cy - r * 0.4f, r * 1.4f, new int[]{0xFFF7F7F7, 0xFFC4C4C8, 0xFF8E8E96}, null, Shader.TileMode.CLAMP));
-        c.drawCircle(cx, cy, r, p); p.setShader(null);
-        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r * 0.07f); p.setColor(0xFF77777F); c.drawCircle(cx, cy, r * 0.97f, p);
-        p.setStrokeWidth(r * 0.11f); p.setStrokeCap(Paint.Cap.ROUND); p.setColor(0xFF6E6E78);
-        c.drawArc(new RectF(cx - r * 0.55f, cy - r * 0.45f, cx + r * 0.55f, cy + r * 0.55f), 20, 140, false, p);
-        p.setStyle(Paint.Style.FILL);
-        c.drawOval(new RectF(cx - r * 0.38f, cy - r * 0.45f, cx - r * 0.16f, cy - r * 0.05f), p);
-        c.drawOval(new RectF(cx + r * 0.16f, cy - r * 0.45f, cx + r * 0.38f, cy - r * 0.05f), p);
+        p.setColor(0xFFFFFFFF); p.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD)); p.setTextSize(h * 0.42f); p.setTextAlign(Paint.Align.CENTER);
+        Paint.FontMetrics fm = p.getFontMetrics();
+        c.drawText("Y", w * 0.36f, ov.centerY() - (fm.ascent + fm.descent) / 2f, p);
+        // exclamation stroke, slanted, its dot hidden behind the coin
+        p.setColor(PUR);
+        Path ex = new Path(); ex.moveTo(w * 0.855f, 0); ex.lineTo(w * 0.995f, 0); ex.lineTo(w * 0.915f, h * 0.56f); ex.lineTo(w * 0.855f, h * 0.56f); ex.close(); c.drawPath(ex, p);
+        return b;
+    }
+
+    Bitmap yCoin(int w) {
+        int sz = Math.round(w * 0.245f * 2.7f);
+        Bitmap b = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888); Canvas c = new Canvas(b);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        float r = w * 0.245f, cx = sz / 2f - r * 0.08f, cy = sz / 2f - r * 0.15f;
+        // silver coin: shadow, thick edge, face
+        p.setShader(new RadialGradient(cx + r * 0.12f, cy + r * 0.25f, r * 1.25f, new int[]{0x55000000, 0x00000000}, null, Shader.TileMode.CLAMP));
+        c.drawCircle(cx + r * 0.12f, cy + r * 0.25f, r * 1.25f, p); p.setShader(null);
+        p.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r, 0xFFB9B9BC, 0xFF6F6F75, Shader.TileMode.CLAMP));
+        c.drawCircle(cx + r * 0.06f, cy + r * 0.10f, r, p);
+        p.setShader(new RadialGradient(cx - r * 0.35f, cy - r * 0.40f, r * 1.5f, new int[]{0xFFF4F4F4, 0xFFD2D2D4, 0xFFA9A9AE}, new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        c.drawCircle(cx, cy, r * 0.97f, p); p.setShader(null);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r * 0.05f); p.setColor(0xFFE9E9EB); c.drawCircle(cx, cy, r * 0.88f, p);
+        // engraved smiley, turned on its side (top of the face to the right)
+        c.save(); c.rotate(90, cx, cy);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        for (int pass = 0; pass < 2; pass++) {
+            float o = pass == 0 ? r * 0.05f : 0f; p.setColor(pass == 0 ? 0xFFFBFBFB : 0xFF8A8A90);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r * 0.10f);
+            c.drawArc(new RectF(cx - r * 0.55f + o, cy - r * 0.50f + o, cx + r * 0.55f + o, cy + r * 0.55f + o), 25, 130, false, p);
+            p.setStrokeWidth(r * 0.12f);
+            c.drawLine(cx - r * 0.27f + o, cy - r * 0.40f + o, cx - r * 0.27f + o, cy - r * 0.12f + o, p);
+            c.drawLine(cx + r * 0.27f + o, cy - r * 0.40f + o, cx + r * 0.27f + o, cy - r * 0.12f + o, p);
+        }
+        c.restore(); p.setStyle(Paint.Style.FILL);
         return b;
     }
 
@@ -246,9 +281,20 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         body.setBackgroundColor(0xFFF4F3EE);
         sv.addView(body); win.addView(sv, lp(M, 0, 1));
 
-        ImageView big = new ImageView(this); big.setImageBitmap(yLogo(dp(150)));
-        bigLogo = big;
-        body.addView(big, mar(lp(dp(150), dp(118), 0), 0, 26, 0, 22));
+        BitmapFactory.Options bo = new BitmapFactory.Options(); bo.inScaled = false;
+        Bitmap lb = BitmapFactory.decodeResource(getResources(), R.drawable.ylogo, bo);
+        Bitmap cb = BitmapFactory.decodeResource(getResources(), R.drawable.ycoin, bo);
+        int LW = dp(175), LH = Math.round(LW * lb.getHeight() / (float) lb.getWidth());
+        FrameLayout logoF = new FrameLayout(this);
+        ImageView big = new ImageView(this); big.setImageBitmap(lb); big.setScaleType(ImageView.ScaleType.FIT_XY); bigLogo = big;
+        logoF.addView(big, new FrameLayout.LayoutParams(LW, LH));
+        ImageView coin = new ImageView(this); coin.setImageBitmap(cb); coin.setScaleType(ImageView.ScaleType.FIT_XY); coinV = coin;
+        int coinSz = Math.round(LW * 82f / 180f);
+        FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(coinSz, coinSz);
+        cl.leftMargin = Math.round(LW * 85f / 180f); cl.topMargin = Math.round(LH * 64f / 164f);
+        logoF.addView(coin, cl);
+        body.addView(logoF, mar(lp(LW, LH, 0), 0, 22, 0, 22));
+        coin.post(new Runnable() { public void run() { spinCoin(1); } });
 
         LinearLayout box = col(); box.setPadding(dp(4), dp(4), dp(4), dp(4));
         body.addView(box, lp(dp(250), W, 0));
@@ -287,7 +333,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         TextView lo = label("Sign Out", 12.5f, 0xFF1C6BC8); lo.setGravity(Gravity.CENTER);
         lo.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { logout(); } });
         box.addView(lo, mar(lp(M, W, 0), 0, 0, 0, 14));
-        TextView dev = label("Yazak! Messenger V1.0 · by vahid (076one)", 11, 0xFF888888); dev.setGravity(Gravity.CENTER);
+        TextView dev = label("Yazak! Messenger V" + ver() + " · by vahid (076one)", 11, 0xFF888888); dev.setGravity(Gravity.CENTER);
         dev.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { about(); } });
         box.addView(dev, mar(lp(M, W, 0), 0, 0, 0, 8));
 
@@ -304,7 +350,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         loginStatus = label("", 11.5f, 0xFF555555);
         loginStatus.setPadding(dp(2), dp(8), dp(2), dp(4));
         box.addView(loginStatus, lp(M, W, 0));
-        logL("Yazak! Messenger for Android V1.0");
+        logL("Yazak! Messenger for Android V1.3");
         loginView = win;
     }
 
@@ -374,6 +420,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
     void publishAcct(Mqtt main, List<Mqtt> sides, String key, JSONObject a) throws Exception {
         byte[] b = a.toString().getBytes("UTF-8");
         if (main != null) main.publish(P + "a/" + key, b, 1, true);
+        sp.edit().putString("acc_" + key, a.toString()).apply();
         for (Mqtt m : sides) try { m.publish(P + "a/" + key, b, 1, true); } catch (Exception e) { }
         putAcct(key, a);
     }
@@ -491,6 +538,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
                 .putBoolean("inv", invis.isChecked()).putBoolean("aj", autoJoin.isChecked()).putInt("srv", si).apply();
         registering = reg;
         logL((reg ? "Creating Yazak ID " : "Connecting as ") + n + " via " + SERVERS[si][4] + " ...");
+        signing = true; spinCoin(0);
         new Thread(new Runnable() { public void run() { loginWork(n, p, reg, si); } }).start();
     }
 
@@ -541,8 +589,22 @@ public class MainActivity extends Activity implements Mqtt.Listener {
                     if (ok) publishAcct(m, sides, key, acct); // copy it here so next time is fast
                     Thread.sleep(200); closeSides(sides);
                 }
+                if (acct == null || !acct.has("h")) {
+                    // public servers sometimes wipe saved IDs: restore it from this phone, or re-create it with this password
+                    JSONObject loc = null; try { loc = new JSONObject(sp.getString("acc_" + key, "")); } catch (Exception e) { }
+                    if (loc != null && loc.has("h") && !loc.optString("h").equals(sha(loc.optString("s") + ":" + key + ":" + p))) { fail(m, "Error 1212: Wrong password for " + loc.optString("n", n) + "."); return; }
+                    if (loc == null || !loc.has("h")) {
+                        String salt = Long.toHexString(new SecureRandom().nextLong());
+                        loc = new JSONObject().put("n", n).put("s", salt).put("h", sha(salt + ":" + key + ":" + p)).put("t", System.currentTimeMillis() / 1000);
+                    }
+                    List<Mqtt> sides = sideConnect(key, SERVERS[activeSrv][0]); Thread.sleep(800);
+                    publishAcct(m, sides, key, loc); Thread.sleep(300); closeSides(sides);
+                    logL("Yazak! ID " + n + " was restored on the servers.");
+                    acct = loc; ok = true;
+                }
                 if (acct == null || !acct.has("h")) { fail(m, "Error! Yazak! ID \"" + n + "\" does not exist. Check the spelling, or tap Get a new Yazak! ID."); return; }
                 if (!ok) { fail(m, "Error 1212: Wrong password for " + acct.optString("n", n) + ". Tap Forgot password?"); return; }
+                { final JSONObject keep = acct; final String kk = key; new Thread(new Runnable() { public void run() { try { List<Mqtt> sd = sideConnect(kk, SERVERS[activeSrv][0]); Thread.sleep(1500); publishAcct(mq, sd, kk, keep); Thread.sleep(300); closeSides(sd); } catch (Exception e) { } } }).start(); }
                 me = acct.optString("n", n);
                 if (acct.optString("q").isEmpty()) ui.post(new Runnable() { public void run() { toast("Tip: set a security question in Preferences > General"); } });
             }
@@ -564,17 +626,17 @@ public class MainActivity extends Activity implements Mqtt.Listener {
             ui.post(new Runnable() { public void run() {
                 chatLog.setText(""); appendWelcome();
                 setStatusBar("Connected to " + SERVERS[used][4]);
-                showFriends();
+                signing = false; showFriends();
             } });
             startHeartbeat();
         } catch (Exception e) {
             logL("Error! Can't connect: " + e.getMessage() + (server.getSelectedItemPosition() == 0 ? " — no route worked. Try with VPN on/off." : " — pick Auto or another Chat Server."));
             try { if (mq != null) mq.disconnect(); } catch (Exception x) { }
-            mq = null; online = false;
+            mq = null; online = false; signing = false;
         }
     }
 
-    void fail(Mqtt m, String s) { synchronized (earlyQ) { earlyQ.clear(); } logL(s); m.disconnect(); mq = null; online = false; }
+    void fail(Mqtt m, String s) { signing = false; synchronized (earlyQ) { earlyQ.clear(); } logL(s); m.disconnect(); mq = null; online = false; }
 
     void loadLocal() {
         buddies.clear(); buddies.addAll(sp.getStringSet("bud_" + meKey, new HashSet<String>()));
@@ -596,6 +658,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
     }
 
     void pubPresence() {
+        ui.post(new Runnable() { public void run() { refreshMyFace(); } });
         final Mqtt m = mq; if (m == null) return;
         try {
             JSONObject j = new JSONObject().put("n", me).put("st", status).put("msg", smsg).put("room", status.equals("Invisible") ? "" : room)
@@ -680,7 +743,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
             boolean isOn = fresh(j) && !j.optString("st").equals("Invisible");
             if (!retained && buddies.contains(name) && wasOn != isOn) {
                 sysLine("Buddy " + name + (isOn ? " is now online" : " went offline"), 0xFF808080);
-                if (isOn) beep(ToneGenerator.TONE_PROP_ACK, 150);
+                ymSound(isOn ? R.raw.ym_online : R.raw.ym_offline); buddyPopup(name, isOn);
             }
             refreshUsers(); refreshBuddies();
             return;
@@ -1201,7 +1264,13 @@ public class MainActivity extends Activity implements Mqtt.Listener {
 
     // ---------- user menu ----------
     void userMenu(final String n) {
-        if (n.equalsIgnoreCase(me)) { myProfileDlg(); return; }
+        if (n.equalsIgnoreCase(me)) {
+            new AlertDialog.Builder(this).setTitle(n + " (you)").setItems(new String[]{"PM myself (test)", "My Profile", buddies.contains(n) ? "Remove from Buddy List" : "Add myself to Buddy List"}, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+                if (w == 0) openPm(me); else if (w == 1) myProfileDlg();
+                else if (buddies.contains(me)) { buddies.remove(me); saveBuddies(); refreshBuddies(); } else { buddies.add(me); saveBuddies(); toast("You're on your Buddy List"); refreshBuddies(); }
+            } }).show();
+            return;
+        }
         List<String> opts = new ArrayList<>(Arrays.asList("PM", "View Profile", buddies.contains(n) ? "Remove Buddy" : "Add Buddy", ignored.contains(n) ? "Unignore" : "Ignore"));
         if (amOwner()) { opts.add("Kick"); opts.add("Ban"); }
         final String[] arr = opts.toArray(new String[0]);
@@ -1223,6 +1292,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
     }
 
     void addBuddy(String n) {
+        if (n.equalsIgnoreCase(me)) { buddies.add(me); saveBuddies(); toast("You're on your Buddy List"); refreshBuddies(); return; }
         buddies.add(n); saveBuddies(); toast(n + " added to buddies");
         try { pub(P + "p/" + n.toLowerCase(Locale.ROOT), new JSONObject().put("t", "breq").put("from", me), 1, false); } catch (Exception e) { }
         refreshUsers(); refreshBuddies();
@@ -1255,12 +1325,48 @@ public class MainActivity extends Activity implements Mqtt.Listener {
                 b.append("\nReal Name: ").append(p.optString("realname", "-")).append("\nAge: ").append(p.optString("age", "-"))
                         .append("\nSex: ").append(p.optString("sex", "-")).append("\nLocation: ").append(p.optString("location", "-"))
                         .append("\n\n").append(p.optString("about", ""));
-                new AlertDialog.Builder(MainActivity.this).setTitle("Profile - " + n).setMessage(b.toString())
+                Bitmap pic = picOf(p);
+                AlertDialog.Builder ab = new AlertDialog.Builder(MainActivity.this).setTitle("Profile - " + n).setMessage(b.toString());
+                if (pic != null) ab.setIcon(new BitmapDrawable(getResources(), Bitmap.createScaledBitmap(pic, dp(56), dp(56), true)));
+                ab
                         .setPositiveButton("PM", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { openPm(n); } })
                         .setNeutralButton(buddies.contains(n) ? "Close" : "Add Buddy", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { if (!buddies.contains(n)) addBuddy(n); } })
                         .show();
             } });
         } }).start();
+    }
+
+    // ---------- profile picture ----------
+    static Bitmap picOf(JSONObject p) {
+        try { String b = p.optString("pic"); if (b.isEmpty()) return null; byte[] d = android.util.Base64.decode(b, 0); return BitmapFactory.decodeByteArray(d, 0, d.length); } catch (Exception e) { return null; }
+    }
+    ImageView picPreview;
+    void pickPic() {
+        try { Intent i = new Intent(Intent.ACTION_GET_CONTENT); i.setType("image/*"); startActivityForResult(Intent.createChooser(i, "Choose a picture"), 77); }
+        catch (Exception e) { toast("No gallery app"); }
+    }
+    @Override protected void onActivityResult(int rq, int rs, Intent data) {
+        super.onActivityResult(rq, rs, data);
+        if (rq != 77 || rs != RESULT_OK || data == null || data.getData() == null) return;
+        try {
+            android.net.Uri u = data.getData();
+            BitmapFactory.Options o = new BitmapFactory.Options(); o.inJustDecodeBounds = true;
+            java.io.InputStream in = getContentResolver().openInputStream(u); BitmapFactory.decodeStream(in, null, o); in.close();
+            int smp = 1; while (Math.min(o.outWidth, o.outHeight) / (smp * 2) >= 128) smp *= 2;
+            o = new BitmapFactory.Options(); o.inSampleSize = smp;
+            in = getContentResolver().openInputStream(u); Bitmap b = BitmapFactory.decodeStream(in, null, o); in.close();
+            int side = Math.min(b.getWidth(), b.getHeight());
+            Bitmap sq = Bitmap.createBitmap(b, (b.getWidth() - side) / 2, (b.getHeight() - side) / 2, side, side);
+            Bitmap sm = Bitmap.createScaledBitmap(sq, 96, 96, true);
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(); sm.compress(Bitmap.CompressFormat.JPEG, 72, bo);
+            myProfile.put("pic", android.util.Base64.encodeToString(bo.toByteArray(), android.util.Base64.NO_WRAP));
+            sp.edit().putString("pf_" + meKey, myProfile.toString()).apply();
+            if (online) pub(P + "pf/" + meKey, myProfile, 1, true);
+            if (picPreview != null) picPreview.setImageBitmap(sm);
+            if (fAvatar != null) fAvatar.setImageBitmap(sm);
+            if (pmMyPic != null) pmMyPic.setImageBitmap(sm);
+            toast("Picture saved");
+        } catch (Exception e) { toast("Couldn't load that picture"); }
     }
 
     void myProfileDlg() {
@@ -1271,10 +1377,17 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         rn.setText(myProfile.optString("realname")); age.setText(myProfile.optString("age")); loc.setText(myProfile.optString("location")); about.setText(myProfile.optString("about"));
         String sx = myProfile.optString("sex"); sex.setSelection(sx.equals("Male") ? 1 : sx.equals("Female") ? 2 : 0);
         about.setSingleLine(false); about.setMinLines(2);
+        LinearLayout pr = row(); pr.setGravity(Gravity.CENTER_VERTICAL);
+        picPreview = new ImageView(this); Bitmap cur = picOf(myProfile); picPreview.setImageBitmap(cur != null ? cur : Smileys.get(":)", dp(56)));
+        picPreview.setScaleType(ImageView.ScaleType.CENTER_CROP); picPreview.setBackgroundColor(0xFFFFFFFF); picPreview.setPadding(dp(2), dp(2), dp(2), dp(2));
+        pr.addView(picPreview, lp(dp(64), dp(64), 0));
+        pr.addView(xpBtn("Change picture...", new View.OnClickListener() { public void onClick(View v) { pickPic(); } }), mar(lp(W, W, 0), 10, 0, 0, 0));
+        f.addView(pr, mar(lp(M, W, 0), 0, 0, 0, 8));
         f.addView(formRow("Name", rn)); f.addView(formRow("Age", age)); f.addView(formRow("Sex", sex)); f.addView(formRow("Location", loc)); f.addView(formRow("About", about));
         xpAsk("My Profile - " + me, f, "Save", new Runnable() { public void run() {
             try {
-                myProfile = new JSONObject().put("realname", rn.getText().toString()).put("age", age.getText().toString())
+                String pic = myProfile.optString("pic");
+                myProfile = new JSONObject().put("pic", pic).put("realname", rn.getText().toString()).put("age", age.getText().toString())
                         .put("sex", sex.getSelectedItemPosition() == 0 ? "" : sex.getSelectedItem().toString())
                         .put("location", loc.getText().toString()).put("about", about.getText().toString());
                 sp.edit().putString("pf_" + meKey, myProfile.toString()).apply();
@@ -1294,7 +1407,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         xpAsk("My Status", f, "OK", new Runnable() { public void run() {
             status = STATUSES[s.getSelectedItemPosition()]; smsg = m.getText().toString().trim();
             sp.edit().putString("st_" + meKey, status).putString("sm_" + meKey, smsg).apply();
-            if (friendsView != null && root.getChildAt(0) == friendsView) showFriends();
+            if (friendsView != null && showing(friendsView)) showFriends();
             pubPresence(); refreshUsers(); updateStatusBarTime();
         } });
     }
@@ -1319,8 +1432,8 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         String st = status == null || status.isEmpty() ? "Available" : status;
         String msg = smsg == null ? "" : smsg;
         fStatus.setText((msg.isEmpty() ? (st.equals("Available") ? "I'm Available" : st) : msg) + "  ▾");
-        show(friendsView);
-        renderFriends();
+        show(friendsView); refreshMyFace();
+        renderFriends(); fetchBuddyPics();
     }
 
     void buildFriends() {
@@ -1345,15 +1458,15 @@ public class MainActivity extends Activity implements Mqtt.Listener {
 
         // header: avatar, name, status
         LinearLayout hdr = row(); hdr.setPadding(dp(10), dp(10), dp(10), dp(10));
-        hdr.setBackground(grad(new int[]{0xFF7B2CBF, 0xFF5A189A}, 0, 0, 0));
-        fAvatar = new ImageView(this); fAvatar.setImageBitmap(Smileys.get(":)", dp(52)));
+        hdr.setBackground(grad(new int[]{0xFFFFFFFF, 0xFFF1ECF7}, 0, 0, 0));
+        fAvatar = new ImageView(this); Bitmap myPic = picOf(myProfile); fAvatar.setImageBitmap(myPic != null ? myPic : Smileys.get(":)", dp(52))); fAvatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
         GradientDrawable ab = new GradientDrawable(); ab.setColor(0xFFFFFFFF); ab.setCornerRadius(dp(6)); ab.setStroke(dp(2), 0xFFFFD84A);
         fAvatar.setBackground(ab); fAvatar.setPadding(dp(4), dp(4), dp(4), dp(4));
         fAvatar.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { myProfileDlg(); } });
         hdr.addView(fAvatar, lp(dp(62), dp(62), 0));
         LinearLayout nc = col(); nc.setPadding(dp(10), 0, 0, 0);
-        fName = label("", 17, 0xFFFFFFFF); fName.setTypeface(Typeface.DEFAULT_BOLD); nc.addView(fName);
-        fStatus = label("I'm Available  ▾", 13, 0xFFFFE680); fStatus.setPadding(0, dp(3), 0, 0);
+        fName = label("", 17, 0xFF222222); fName.setTypeface(Typeface.DEFAULT_BOLD); nc.addView(fName);
+        fStatus = label("I'm Available  ▾", 13, 0xFF555555); fStatus.setPadding(0, dp(3), 0, 0);
         fStatus.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { statusDlg(); } });
         nc.addView(fStatus);
         hdr.addView(nc, lp(0, W, 1));
@@ -1395,8 +1508,11 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         StateListDrawable sd = new StateListDrawable(); sd.addState(new int[]{android.R.attr.state_pressed}, new ColorDrawable(0xFFEDE4F7)); sd.addState(new int[]{}, new ColorDrawable(0xFFFFFFFF)); r.setBackground(sd);
         ImageView ic = new ImageView(this);
         String st = on && j != null ? j.optString("st") : "";
-        Drawable d = emoDrawable(st.equals("Busy") ? ":-&" : st.equals("Away") || st.equals("Idle") ? "I-)" : ":)", dp(26), false);
-        ic.setImageDrawable(d); ic.setScaleType(ImageView.ScaleType.FIT_CENTER); if (!on) ic.setAlpha(0.3f);
+        Bitmap bp = picCache.get(n.toLowerCase(Locale.ROOT));
+        if (!on) ic.setImageBitmap(offlineFace(dp(26)));
+        else if (bp != null) ic.setImageBitmap(bp);
+        else ic.setImageDrawable(emoDrawable(st.equals("Busy") ? ":-&" : st.equals("Away") || st.equals("Idle") ? "I-)" : ":)", dp(26), false));
+        ic.setScaleType(ImageView.ScaleType.FIT_CENTER);
         r.addView(ic, lp(dp(28), dp(28), 0));
         LinearLayout c = col(); c.setPadding(dp(10), 0, 0, 0);
         TextView nm = label(n, 15, on ? 0xFF000000 : 0xFF999999); if (on) nm.setTypeface(Typeface.DEFAULT_BOLD); c.addView(nm);
@@ -1418,7 +1534,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
     }
 
     void renderFriends() {
-        if (friendsList == null || friendsView == null || root.getChildAt(0) != friendsView) return;
+        if (friendsList == null || friendsView == null || !showing(friendsView)) return;
         friendsList.removeAllViews();
         String q = fSearch.getText().toString().trim().toLowerCase(Locale.ROOT);
         List<String> on = new ArrayList<>(), off = new ArrayList<>();
@@ -1491,30 +1607,217 @@ public class MainActivity extends Activity implements Mqtt.Listener {
     }
 
     // ---------- PM ----------
+    TextView pmName; long lastBuzz; ImageView pmPeerPic, pmMyPic;
+    final Map<String, Bitmap> picCache = new HashMap<>();
+    Bitmap offlineFace(int sz) {
+        Bitmap b = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888); Canvas c = new Canvas(b);
+        android.graphics.Paint pt = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        float r = sz * .46f, cx = sz / 2f;
+        pt.setShader(new RadialGradient(cx - r * .3f, cx - r * .35f, r * 1.3f, 0xFFF4F4F4, 0xFFA9A9A9, Shader.TileMode.CLAMP));
+        c.drawCircle(cx, cx, r, pt); pt.setShader(null);
+        pt.setStyle(android.graphics.Paint.Style.STROKE); pt.setColor(0xFF8A8A8A); pt.setStrokeWidth(Math.max(1f, sz * .04f)); c.drawCircle(cx, cx, r, pt);
+        pt.setColor(0xFF6E6E6E); pt.setStrokeWidth(Math.max(1.2f, sz * .06f)); pt.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        c.drawLine(sz * .30f, sz * .42f, sz * .43f, sz * .42f, pt); c.drawLine(sz * .57f, sz * .42f, sz * .70f, sz * .42f, pt);
+        c.drawLine(sz * .40f, sz * .66f, sz * .60f, sz * .66f, pt);
+        return b;
+    }
+    long lastPicFetch;
+    void fetchBuddyPics() {
+        if (mq == null || buddies.isEmpty() || System.currentTimeMillis() - lastPicFetch < 60000) return;
+        lastPicFetch = System.currentTimeMillis();
+        final List<String> ks = new ArrayList<>(); for (String b : buddies) ks.add(b.toLowerCase(Locale.ROOT));
+        new Thread(new Runnable() { public void run() {
+            final Map<String, Bitmap> got = new HashMap<>();
+            try {
+                Mqtt tmp = new Mqtt(new Mqtt.Listener() {
+                    public void onMessage(String t, byte[] p, boolean r) { try { Bitmap b = picOf(new JSONObject(new String(p, "UTF-8"))); if (b != null) synchronized (got) { got.put(t.substring(t.lastIndexOf('/') + 1), b); } } catch (Exception e) { } }
+                    public void onLost(String w) { }
+                });
+                connectSrv(tmp, activeSrv, "yzk1v_" + Long.toHexString(new Random().nextLong()), true, null, null);
+                for (String k : ks) tmp.subscribe(P + "pf/" + k, 0);
+                Thread.sleep(3000); tmp.disconnect();
+            } catch (Exception e) { }
+            ui.post(new Runnable() { public void run() { synchronized (got) { picCache.putAll(got); } renderFriends(); } });
+        } }).start();
+    }
+    void buddyPopup(String n, boolean on) {
+        LinearLayout v = row(); v.setPadding(dp(10), dp(8), dp(14), dp(8));
+        v.setBackground(grad(new int[]{0xFFFFFFFF, 0xFFF1ECF7}, 6, 1, 0xFF8E6BB8));
+        ImageView ic = new ImageView(this); Bitmap bp = picCache.get(n.toLowerCase(Locale.ROOT));
+        if (!on) ic.setImageBitmap(offlineFace(dp(24))); else if (bp != null) ic.setImageBitmap(bp); else ic.setImageDrawable(emoDrawable(":)", dp(24), false));
+        v.addView(ic, lp(dp(26), dp(26), 0));
+        TextView t = label(n + " is now " + (on ? "online" : "offline"), 14, 0xFF000000); t.setPadding(dp(8), 0, 0, 0); v.addView(t);
+        Toast tt = new Toast(this); tt.setView(v); tt.setDuration(Toast.LENGTH_SHORT); tt.setGravity(Gravity.BOTTOM | Gravity.RIGHT, dp(12), dp(60)); tt.show();
+    }
+    boolean invisible() { return "Invisible".equals(status); }
+    void refreshMyFace() {
+        Bitmap mine = picOf(myProfile);
+        if (fAvatar != null) { if (invisible()) fAvatar.setImageBitmap(offlineFace(dp(52))); else if (mine != null) fAvatar.setImageBitmap(mine); else fAvatar.setImageBitmap(Smileys.get(":)", dp(52))); }
+        if (pmMyPic != null) pmMyPic.setImageBitmap(invisible() ? offlineFace(dp(60)) : mine != null ? mine : blankAvatar(dp(60)));
+    }
+    String ver() { try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return "?"; } }
+    static int[] vnum(String v) { String[] a = v.replaceAll("[^0-9.]", "").split("\\."); int[] o = new int[4]; for (int i = 0; i < a.length && i < 4; i++) try { o[i] = Integer.parseInt(a[i]); } catch (Exception e) { } return o; }
+    static boolean newer(String a, String b) { int[] x = vnum(a), y = vnum(b); for (int i = 0; i < 4; i++) if (x[i] != y[i]) return x[i] > y[i]; return false; }
+    void checkUpdate(final boolean manual) {
+        if (manual) toast("Checking for updates...");
+        new Thread(new Runnable() { public void run() {
+            try {
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL("https://api.github.com/repos/076one/Yazak/releases/latest").openConnection();
+                c.setConnectTimeout(8000); c.setReadTimeout(8000); c.setRequestProperty("Accept", "application/vnd.github+json");
+                java.io.InputStream in = c.getInputStream(); java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(); byte[] buf = new byte[8192]; int k; while ((k = in.read(buf)) > 0) bo.write(buf, 0, k); in.close();
+                JSONObject j = new JSONObject(bo.toString("UTF-8"));
+                final String tag = j.optString("tag_name"), notes = j.optString("body");
+                String url = j.optString("html_url"); JSONArray as = j.optJSONArray("assets");
+                if (as != null) for (int i = 0; i < as.length(); i++) if (as.getJSONObject(i).optString("name").endsWith(".apk")) url = as.getJSONObject(i).optString("browser_download_url");
+                final String dl = url;
+                ui.post(new Runnable() { public void run() {
+                    if (!newer(tag, ver())) { if (manual) toast("You have the latest version (V" + ver() + ")."); return; }
+                    new AlertDialog.Builder(MainActivity.this).setTitle("Yazak! " + tag + " is available")
+                            .setMessage("You have V" + ver() + ".\n\n" + (notes.length() > 600 ? notes.substring(0, 600) + "..." : notes))
+                            .setPositiveButton("Update now", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { downloadUpdate(dl, tag); } })
+                            .setNegativeButton("Later", null).show();
+                } });
+            } catch (final Exception e) { if (manual) ui.post(new Runnable() { public void run() { toast("Update check failed: " + e.getMessage()); } }); }
+        } }).start();
+    }
+    void downloadUpdate(String url, String tag) {
+        try {
+            DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+            DownloadManager.Request rq = new DownloadManager.Request(android.net.Uri.parse(url));
+            rq.setTitle("Yazak " + tag); rq.setMimeType("application/vnd.android.package-archive");
+            rq.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            rq.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Yazak-" + tag + ".apk");
+            final long id = dm.enqueue(rq);
+            toast("Downloading " + tag + "... tap the notification to install.");
+            registerReceiver(new BroadcastReceiver() { public void onReceive(Context cx, Intent in) {
+                if (in.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1) != id) return;
+                try { unregisterReceiver(this); } catch (Exception e) { }
+                try { android.net.Uri u = ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).getUriForDownloadedFile(id);
+                    Intent it = new Intent(Intent.ACTION_VIEW); it.setDataAndType(u, "application/vnd.android.package-archive");
+                    it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(it);
+                } catch (Exception e) { toast("Open Downloads and tap Yazak-" + "apk to install."); }
+            } }, new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE));
+        } catch (Exception e) { startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))); }
+    }
+    Bitmap blankAvatar(int sz) {
+        Bitmap b = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888); Canvas c = new Canvas(b);
+        android.graphics.Paint pt = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        pt.setColor(0xFFD6CFE0); c.drawRect(0, 0, sz, sz, pt);
+        pt.setColor(0xFFFFFFFF);
+        c.drawOval(new android.graphics.RectF(sz * .30f, sz * .26f, sz * .40f, sz * .44f), pt);
+        c.drawOval(new android.graphics.RectF(sz * .60f, sz * .26f, sz * .70f, sz * .44f), pt);
+        pt.setStyle(android.graphics.Paint.Style.STROKE); pt.setStrokeWidth(sz * .07f); pt.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        c.drawArc(new android.graphics.RectF(sz * .24f, sz * .30f, sz * .76f, sz * .74f), 25, 130, false, pt);
+        return b;
+    }
+    void setPmPics() {
+        Bitmap mine = picOf(myProfile); refreshMyFace();
+        final String n = pmWith; if (n == null) return;
+        final String k = n.toLowerCase(Locale.ROOT);
+        Bitmap c = picCache.get(k); pmPeerPic.setImageBitmap(c != null ? c : blankAvatar(dp(84)));
+        if (n.equalsIgnoreCase(me)) { if (mine != null) pmPeerPic.setImageBitmap(mine); return; }
+        if (mq == null) return;
+        new Thread(new Runnable() { public void run() {
+            final JSONObject[] got = {null};
+            try {
+                Mqtt tmp = new Mqtt(new Mqtt.Listener() {
+                    public void onMessage(String t, byte[] p, boolean r) { try { got[0] = new JSONObject(new String(p, "UTF-8")); } catch (Exception e) { } }
+                    public void onLost(String w) { }
+                });
+                connectSrv(tmp, activeSrv, "yzk1v_" + Long.toHexString(new Random().nextLong()), true, null, null);
+                tmp.subscribe(P + "pf/" + k, 0);
+                for (int i = 0; i < 25 && got[0] == null; i++) Thread.sleep(100);
+                tmp.disconnect();
+            } catch (Exception e) { }
+            final Bitmap b = got[0] == null ? null : picOf(got[0]);
+            if (b != null) ui.post(new Runnable() { public void run() { picCache.put(k, b); if (n.equals(pmWith)) pmPeerPic.setImageBitmap(b); } });
+        } }).start();
+    }
+    TextView ymIco(String ic, String t, View.OnClickListener l) {
+        TextView v = new TextView(this); v.setText(ic + "\n" + t); v.setTextColor(0xFFFFFFFF); v.setTextSize(11); v.setGravity(Gravity.CENTER);
+        v.setPadding(dp(8), dp(2), dp(8), dp(2)); v.setClickable(true); v.setOnClickListener(l); return v;
+    }
+    TextView fmtBtn(String t, int style, View.OnClickListener l) {
+        TextView v = xpBtn(t, l); v.setTextColor(0xFF333333); v.setTypeface(Typeface.SERIF, style); v.setPadding(dp(6), 0, dp(6), 0); return v;
+    }
     void buildPm() {
-        LinearLayout win = col(); win.setBackgroundColor(XPBG);
+        final int PUR = 0xFF6B2C91;
+        LinearLayout win = col(); win.setBackgroundColor(PUR);
         TextView[] t = new TextView[1];
         win.addView(titleBar("Instant Message", t, new View.OnClickListener() { public void onClick(View v) { closePm(); } }));
         pmTitle = t[0];
-        LinearLayout tb = row(); tb.setPadding(dp(3), dp(3), dp(3), dp(3));
-        tb.addView(xpBtn("◀ Room", new View.OnClickListener() { public void onClick(View v) { closePm(); } }), mar(lp(W, W, 0), 0, 0, 4, 0));
-        tb.addView(xpBtn("Profile", new View.OnClickListener() { public void onClick(View v) { if (pmWith != null) viewProfile(pmWith); } }), mar(lp(W, W, 0), 0, 0, 4, 0));
-        tb.addView(xpBtn("Add Bud", new View.OnClickListener() { public void onClick(View v) { if (pmWith != null) addBuddy(pmWith); } }), mar(lp(W, W, 0), 0, 0, 4, 0));
-        tb.addView(xpBtn("Other PMs", new View.OnClickListener() { public void onClick(View v) { pmSwitcher(); } }), lp(W, W, 0));
+        LinearLayout menu = row(); menu.setPadding(dp(4), dp(1), dp(4), dp(1));
+        String[] ms = {"Conversation", "Edit", "View", "Actions", "Help"};
+        for (final String mn : ms) {
+            TextView mt = label(mn, 13, 0xFFFFFFFF); mt.setPadding(dp(7), dp(3), dp(7), dp(3)); mt.setClickable(true);
+            mt.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                PopupMenu pm = new PopupMenu(MainActivity.this, v); Menu m = pm.getMenu();
+                if (mn.equals("Conversation")) { m.add("Other PMs"); m.add("Back to Room"); m.add("Close"); }
+                else if (mn.equals("Edit")) { m.add("Clear Window"); }
+                else if (mn.equals("View")) { m.add("View Profile"); m.add("Font & Color..."); }
+                else if (mn.equals("Actions")) { m.add("BUZZ!"); m.add("Add to Buddy List"); m.add("Ignore"); }
+                else m.add("Commands");
+                pm.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() { public boolean onMenuItemClick(MenuItem mi) {
+                    String a = mi.getTitle().toString();
+                    if (a.equals("Other PMs")) pmSwitcher(); else if (a.equals("Back to Room") || a.equals("Close")) closePm();
+                    else if (a.equals("Clear Window")) { if (pmWith != null) { pmLogs.put(pmWith, new SpannableStringBuilder()); pmLog.setText(""); } }
+                    else if (a.equals("View Profile")) { if (pmWith != null) viewProfile(pmWith); }
+                    else if (a.equals("Font & Color...")) colorPicker();
+                    else if (a.equals("BUZZ!")) doBuzz();
+                    else if (a.equals("Add to Buddy List")) { if (pmWith != null) addBuddy(pmWith); }
+                    else if (a.equals("Ignore")) { if (pmWith != null) toggleIgnore(pmWith); }
+                    else menuPick("Commands");
+                    return true; } });
+                pm.show(); } });
+            menu.addView(mt);
+        }
+        win.addView(menu);
+        View.OnClickListener soon = new View.OnClickListener() { public void onClick(View v) { toast("Coming in a later version"); } };
+        LinearLayout tb = row(); tb.setPadding(dp(4), dp(2), dp(4), dp(2)); tb.setGravity(Gravity.CENTER_VERTICAL);
+        tb.addView(ymIco("📹", "Video Call", soon)); tb.addView(ymIco("🎙", "Voice Call", soon));
+        tb.addView(new View(this), lp(0, 1, 1));
+        tb.addView(ymIco("🍃", "IMVironments", soon));
+        tb.addView(ymIco("♟", "Activities", soon));
+        tb.addView(ymIco("🖼", "Photos", soon));
         win.addView(tb);
-        pmScroll = new ScrollView(this); pmScroll.setBackground(sunken());
-        pmLog = new TextView(this); pmLog.setTextSize(fsize); pmLog.setTextColor(0xFF000000); pmLog.setPadding(dp(6), dp(5), dp(6), dp(5)); pmLog.setTextIsSelectable(true);
+        pmName = label("", 14, 0xFFFFFFFF); pmName.setTypeface(Typeface.DEFAULT_BOLD); pmName.setPadding(dp(8), dp(3), dp(8), dp(4));
+        pmName.setClickable(true); pmName.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (pmWith != null) viewProfile(pmWith); } });
+        win.addView(pmName);
+        LinearLayout body = col(); body.setBackgroundColor(0xFFF2EDF7);
+        pmScroll = new ScrollView(this); pmScroll.setBackgroundColor(0xFFFFFFFF);
+        pmLog = new TextView(this); pmLog.setTextSize(fsize); pmLog.setTextColor(0xFF000000); pmLog.setPadding(dp(8), dp(6), dp(8), dp(6)); pmLog.setTextIsSelectable(true);
         pmScroll.addView(pmLog);
-        win.addView(pmScroll, mar(lp(M, 0, 1), 3, 0, 3, 0));
-        pmTyping = label(" ", 11, 0xFF666666); pmTyping.setPadding(dp(6), dp(1), 0, dp(1)); win.addView(pmTyping);
-        LinearLayout ftb = row(); ftb.setPadding(dp(3), 0, dp(3), dp(3));
-        TextView psm = xpBtn("", new View.OnClickListener() { public void onClick(View v) { smileyPicker(pmInput); } }); psm.setText(smilify(":)")); ftb.addView(psm, mar(lp(W, dp(28), 0), 0, 0, 3, 0));
-        ftb.addView(xpBtn("Font", new View.OnClickListener() { public void onClick(View v) { colorPicker(); } }), mar(lp(W, dp(28), 0), 0, 0, 3, 0));
-        TextView buzz = xpBtn("BUZZ!", new View.OnClickListener() { public void onClick(View v) { sendPm("BUZZ!!!", true); } });
-        buzz.setTextColor(0xFFCC0000); buzz.setTypeface(Typeface.DEFAULT_BOLD);
-        ftb.addView(buzz, mar(lp(W, dp(28), 0), 0, 0, 3, 0));
-        win.addView(ftb);
-        LinearLayout inRow = row(); inRow.setPadding(dp(3), 0, dp(3), dp(4));
+        body.addView(pmScroll, lp(M, 0, 1));
+        pmTyping = label(" ", 11, 0xFF666666); pmTyping.setPadding(dp(8), dp(1), 0, dp(1)); pmTyping.setBackgroundColor(0xFFFFFFFF); body.addView(pmTyping);
+        // format bar: B I U, color, font, size
+        LinearLayout fb = row(); fb.setPadding(dp(4), dp(3), dp(4), dp(3)); fb.setGravity(Gravity.CENTER_VERTICAL); fb.setBackgroundColor(0xFFEDE7F3);
+        fb.addView(fmtBtn("B", Typeface.BOLD, new View.OnClickListener() { public void onClick(View v) { bold = !bold; toast(bold ? "Bold on" : "Bold off"); } }), mar(lp(W, dp(26), 0), 0, 0, 3, 0));
+        fb.addView(fmtBtn("I", Typeface.ITALIC, new View.OnClickListener() { public void onClick(View v) { italic = !italic; toast(italic ? "Italic on" : "Italic off"); } }), mar(lp(W, dp(26), 0), 0, 0, 3, 0));
+        TextView ub = fmtBtn("U", Typeface.NORMAL, new View.OnClickListener() { public void onClick(View v) { underline = !underline; toast(underline ? "Underline on" : "Underline off"); } });
+        ub.setPaintFlags(ub.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG); fb.addView(ub, mar(lp(W, dp(26), 0), 0, 0, 3, 0));
+        fb.addView(fmtBtn("🎨", Typeface.NORMAL, new View.OnClickListener() { public void onClick(View v) { colorPicker(); } }), mar(lp(W, dp(26), 0), 0, 0, 3, 0));
+        TextView font = label("Arial  ▾", 12, 0xFF000000); font.setBackground(sunken()); font.setPadding(dp(6), dp(3), dp(6), dp(3));
+        font.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { colorPicker(); } });
+        fb.addView(font, mar(lp(0, W, 1), 0, 0, 3, 0));
+        TextView sz = label((int) fsize + " ▾", 12, 0xFF000000); sz.setBackground(sunken()); sz.setPadding(dp(6), dp(3), dp(6), dp(3));
+        sz.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { colorPicker(); } });
+        fb.addView(sz);
+        body.addView(fb);
+        // icon bar: smiley, BUZZ, T, attach
+        LinearLayout ftb = row(); ftb.setPadding(dp(4), dp(2), dp(4), dp(2)); ftb.setGravity(Gravity.CENTER_VERTICAL); ftb.setBackgroundColor(0xFFEDE7F3);
+        TextView psm = fmtBtn("", Typeface.NORMAL, new View.OnClickListener() { public void onClick(View v) { smileyPicker(pmInput); } }); psm.setText(smilify(":) ▾"));
+        psm.setBackground(null); ftb.addView(psm, mar(lp(W, dp(30), 0), 0, 0, 4, 0));
+        TextView buzz = label("BUZZ!", 13, 0xFFCC0000); buzz.setTypeface(Typeface.DEFAULT_BOLD); buzz.setPadding(dp(8), dp(4), dp(8), dp(4)); buzz.setClickable(true);
+        buzz.setBackground(grad(new int[]{0xFFFFFFFF, 0xFFFFE7E7}, 4, 1, 0xFFCC6666));
+        buzz.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { doBuzz(); } });
+        ftb.addView(buzz, mar(lp(W, W, 0), 0, 0, 6, 0));
+        TextView tt = label("T", 18, 0xFF555555); tt.setTypeface(Typeface.SERIF, Typeface.BOLD); tt.setPadding(dp(8), 0, dp(8), 0); tt.setClickable(true);
+        tt.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { colorPicker(); } }); ftb.addView(tt);
+        ftb.addView(new View(this), lp(0, 1, 1));
+        TextView op = label("👤", 16, 0xFF555555); op.setPadding(dp(8), 0, dp(4), 0); op.setClickable(true);
+        op.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (pmWith != null) viewProfile(pmWith); } }); ftb.addView(op);
+        body.addView(ftb);
+        LinearLayout inRow = row(); inRow.setPadding(dp(4), dp(3), dp(4), dp(5)); inRow.setBackgroundColor(0xFFF2EDF7);
         pmInput = new EditText(this); pmInput.setBackground(sunken()); pmInput.setTextColor(0xFF000000); pmInput.setTextSize(15);
         pmInput.setPadding(dp(6), dp(6), dp(6), dp(6)); pmInput.setMinLines(2); pmInput.setMaxLines(4); pmInput.setGravity(Gravity.TOP);
         pmInput.setImeOptions(EditorInfo.IME_ACTION_SEND); pmInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
@@ -1530,20 +1833,50 @@ public class MainActivity extends Activity implements Mqtt.Listener {
             public void afterTextChanged(Editable e) { }
         });
         inRow.addView(pmInput, lp(0, W, 1));
-        TextView send = xpBtn("Send", new View.OnClickListener() { public void onClick(View v) { sendPmFromInput(); } });
-        inRow.addView(send, mar(lp(dp(64), M, 0), 3, 0, 0, 0));
-        win.addView(inRow);
+        TextView send = label("Send", 14, 0xFF3A1060); send.setGravity(Gravity.CENTER); send.setClickable(true);
+        send.setBackground(grad(new int[]{0xFFFFFFFF, 0xFFE9DDF6, 0xFFD3C0EC}, 4, 1, 0xFF8E6BB8));
+        send.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { sendPmFromInput(); } });
+        inRow.addView(send, mar(lp(dp(66), M, 0), 4, 0, 0, 0));
+        body.addView(inRow);
+        LinearLayout split = row(); split.setGravity(Gravity.TOP);
+        split.addView(body, lp(0, M, 1));
+        LinearLayout side = col(); side.setBackgroundColor(0xFFE4DDEC); side.setPadding(dp(4), dp(4), dp(4), dp(4)); side.setGravity(Gravity.CENTER_HORIZONTAL);
+        pmPeerPic = new ImageView(this); pmPeerPic.setScaleType(ImageView.ScaleType.CENTER_CROP); pmPeerPic.setImageBitmap(blankAvatar(dp(84)));
+        pmPeerPic.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (pmWith != null) viewProfile(pmWith); } });
+        side.addView(pmPeerPic, lp(dp(84), dp(84), 0));
+        side.addView(new View(this), lp(1, 0, 1));
+        pmMyPic = new ImageView(this); pmMyPic.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        pmMyPic.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { myProfileDlg(); } });
+        side.addView(pmMyPic, lp(dp(60), dp(60), 0));
+        split.addView(side, mar(lp(dp(92), M, 0), 3, 0, 0, 0));
+        win.addView(split, mar(lp(M, 0, 1), 4, 0, 4, 4));
         pmView = win;
     }
 
+    void doBuzz() {
+        if (pmWith == null) return;
+        if (System.currentTimeMillis() - lastBuzz < 3000) { toast("Wait a moment before buzzing again"); return; }
+        lastBuzz = System.currentTimeMillis();
+        sendPm("BUZZ!!!", true);
+        buzzFx(pmView);
+    }
+
+    void buzzFx(View v) {
+        playBuzz();
+        try { ((Vibrator) getSystemService(VIBRATOR_SERVICE)).vibrate(new long[]{0, 200, 100, 200, 100, 300}, -1); } catch (Exception e) { }
+        shake(v);
+    }
+
+    void playBuzz() { ymSound(R.raw.ym_buzz); }
+
     void openPm(String n) {
-        if (n.equalsIgnoreCase(me)) return;
         for (String k : pmLogs.keySet()) if (k.equalsIgnoreCase(n)) n = k;
         pmWith = n; unreadPm.remove(n);
         if (!pmLogs.containsKey(n)) pmLogs.put(n, new SpannableStringBuilder());
         pmTitle.setText(n + " - Instant Message" + (isOnline(n) ? "" : "  (offline)"));
+        pmName.setText((isOnline(n) ? "🟡 " : "⚪ ") + n);
         pmLog.setText(pmLogs.get(n)); pmTyping.setText(isOnline(n) ? " " : n + " is offline — messages will be delivered when they sign in.");
-        show(pmView);
+        show(pmView); setPmPics();
         pmScroll.post(new Runnable() { public void run() { pmScroll.fullScroll(View.FOCUS_DOWN); } });
         updatePmBadge();
     }
@@ -1564,7 +1897,9 @@ public class MainActivity extends Activity implements Mqtt.Listener {
     }
 
     void sendPm(String t, boolean buzz) {
-        if (pmWith == null || !online) { toast("Not connected"); return; }
+        if (pmWith == null) return;
+        if (pmWith.equalsIgnoreCase(me)) { addPmLine(pmWith, me, t, myStyle(), buzz, 0); return; }
+        if (!online) { toast("Not connected"); return; }
         try {
             JSONObject j = new JSONObject().put("t", "pm").put("from", me).put("text", t).put("style", myStyle()).put("buzz", buzz).put("ts", System.currentTimeMillis() / 1000);
             pub(P + "p/" + pmWith.toLowerCase(Locale.ROOT), j, 1, false);
@@ -1579,7 +1914,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         if (ts > 0 && System.currentTimeMillis() / 1000 - ts > 120) {
             appendC(sb, "[" + android.text.format.DateFormat.format("MMM d HH:mm", ts * 1000) + "] ", 0xFF888888);
         }
-        if (buzz) { int s = sb.length(); sb.append(from.equalsIgnoreCase(me) ? "You sent a BUZZ!!!" : from + ": BUZZ!!!"); sb.setSpan(new ForegroundColorSpan(0xFFCC0000), s, sb.length(), 0); sb.setSpan(new StyleSpan(Typeface.BOLD), s, sb.length(), 0); }
+        if (buzz) { int s = sb.length(); sb.append("BUZZ!!!"); sb.setSpan(new ForegroundColorSpan(0xFFCC0000), s, sb.length(), 0); sb.setSpan(new StyleSpan(Typeface.BOLD), s, sb.length(), 0); }
         else {
             int s = sb.length(); sb.append(from).append(": ");
             sb.setSpan(new StyleSpan(Typeface.BOLD), s, sb.length(), 0);
@@ -1588,7 +1923,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         }
         sb.append("\n");
         log.append(sb);
-        if (with.equals(pmWith) && root.getChildAt(0) == pmView) {
+        if (with.equals(pmWith) && showing(pmView)) {
             pmLog.setText(log);
             pmScroll.post(new Runnable() { public void run() { pmScroll.fullScroll(View.FOCUS_DOWN); } });
         }
@@ -1606,12 +1941,10 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         String with = from; for (String k : pmLogs.keySet()) if (k.equalsIgnoreCase(from)) with = k;
         addPmLine(with, from, j.optString("text"), j.optJSONObject("style"), j.optBoolean("buzz"), j.optLong("ts"));
         pmTyping.setText(" ");
-        boolean viewing = with.equals(pmWith) && root.getChildAt(0) == pmView;
+        boolean viewing = with.equals(pmWith) && showing(pmView);
         if (j.optBoolean("buzz")) {
-            beep(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 600);
-            try { ((Vibrator) getSystemService(VIBRATOR_SERVICE)).vibrate(new long[]{0, 200, 100, 200, 100, 300}, -1); } catch (Exception e) { }
-            shake(viewing ? pmView : chatView);
-        } else beep(ToneGenerator.TONE_PROP_BEEP2, 120);
+            buzzFx(viewing ? pmView : root.getChildAt(0));
+        } else ymSound(R.raw.ym_message);
         if (!viewing) {
             unreadPm.add(with); updatePmBadge();
             final String w = with;
@@ -1629,11 +1962,22 @@ public class MainActivity extends Activity implements Mqtt.Listener {
     }
 
     void shake(View v) {
-        v.animate().translationX(dp(12)).setDuration(50).withEndAction(new Runnable() { public void run() { pmView.animate().translationX(0).setDuration(50); chatView.animate().translationX(0).setDuration(50); } });
-        for (int i = 1; i < 6; i++) { final int k = i; ui.postDelayed(new Runnable() { public void run() { View c = root.getChildAt(0); if (c != null) c.animate().translationX(k % 2 == 0 ? dp(12) : -dp(12)).setDuration(50); } }, i * 60); }
-        ui.postDelayed(new Runnable() { public void run() { View c = root.getChildAt(0); if (c != null) c.animate().translationX(0).setDuration(50); } }, 420);
+        final java.util.Random rnd = new java.util.Random();
+        for (int i = 0; i < 20; i++) {
+            final boolean last = i == 19;
+            ui.postDelayed(new Runnable() { public void run() {
+                View c = root.getChildAt(0); if (c == null) return;
+                if (last) { c.setTranslationX(0); c.setTranslationY(0); }
+                else { c.setTranslationX((rnd.nextInt(3) - 1) * dp(9)); c.setTranslationY((rnd.nextInt(3) - 1) * dp(9)); }
+            } }, i * 40);
+        }
     }
 
+    void ymSound(final int res) {
+        if (!sounds) return;
+        try { android.media.MediaPlayer mp = android.media.MediaPlayer.create(this, res); if (mp == null) return;
+            mp.setOnCompletionListener(new android.media.MediaPlayer.OnCompletionListener() { public void onCompletion(android.media.MediaPlayer m) { m.release(); } }); mp.start(); } catch (Exception e) { }
+    }
     void beep(int t, int ms) { if (sounds && tone != null) try { tone.startTone(t, ms); } catch (Exception e) { } }
 
     // ---------- menus & actions ----------
@@ -1644,7 +1988,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         else if (it.equals("Edit")) { m.add("Clear Chat"); m.add("Copy Chat Log"); m.add("Preferences..."); }
         else if (it.equals("View")) { m.add("Font Color..."); m.add("Font Size..."); m.add(bold ? "Bold: ON" : "Bold: OFF"); m.add(italic ? "Italic: ON" : "Italic: OFF"); m.add(showArrive ? "Join/Leave messages: ON" : "Join/Leave messages: OFF"); m.add(sounds ? "Sounds: ON" : "Sounds: OFF"); }
         else if (it.equals("Actions")) { m.add("Send PM to..."); m.add("Buddy List"); m.add("Add Buddy..."); m.add("View Profile of..."); m.add("Find a Friend..."); m.add("Ignore List"); m.add("Symbols"); m.add("Quick Buttons"); m.add("My Status..."); m.add("My Profile..."); }
-        else if (it.equals("Help")) { m.add("Commands"); m.add("Preferences..."); m.add("About Yazak! Messenger"); }
+        else if (it.equals("Help")) { m.add("Commands"); m.add("Preferences..."); m.add("Check for Updates..."); m.add("About Yazak! Messenger"); }
         pm.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() { public boolean onMenuItemClick(MenuItem mi) { menuPick(mi.getTitle().toString()); return true; } });
         pm.show();
     }
@@ -1687,6 +2031,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
             new AlertDialog.Builder(this).setTitle("Unban").setItems(arr, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { unban(arr[w]); } }).show();
         }
         else if (t.equals("Commands")) new AlertDialog.Builder(this).setTitle("Commands").setMessage("/join room\n/pm id\n/me action\n/ignore id\n/kick id   (room owner)\n/ban id    (room owner)\n/topic text (room owner)\n/clear").setPositiveButton("OK", null).show();
+        else if (t.startsWith("Check for Updates")) checkUpdate(true);
         else if (t.startsWith("About")) about();
     }
 
@@ -1811,7 +2156,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
             pane.addView(xpBtn("Quick Buttons...", new View.OnClickListener() { public void onClick(View v) { quickButtons(); } }), mar(lp(W, W, 0), 0, 8, 0, 0));
         } else if (cat.equals("Alerts & Sounds")) {
             prefCheck(pane, "Play sounds (PM, BUZZ!, buddy sign-in)", sounds, new CompoundButton.OnCheckedChangeListener() { public void onCheckedChanged(CompoundButton b, boolean v) { sounds = v; sp.edit().putBoolean("snd", v).apply(); } });
-            pane.addView(xpBtn("Test sound", new View.OnClickListener() { public void onClick(View v) { beep(ToneGenerator.TONE_PROP_ACK, 150); } }), mar(lp(W, W, 0), 0, 8, 0, 0));
+            pane.addView(xpBtn("Test sound", new View.OnClickListener() { public void onClick(View v) { ymSound(R.raw.ym_buzz); } }), mar(lp(W, W, 0), 0, 8, 0, 0));
         } else if (cat.equals("Connection")) {
             TextView t = label("Chat server (takes effect at next sign in):", 12, 0xFF333333); pane.addView(t, mar(lp(M, W, 0), 0, 0, 0, 4));
             RadioGroup rg = new RadioGroup(this);
@@ -1913,7 +2258,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
 
     void about() {
         new AlertDialog.Builder(this).setTitle("About Yazak! Messenger")
-                .setMessage("Yazak! Messenger V1.0 for Android\n\nDeveloper: vahid  (076one)\nGitHub: github.com/076one/Yazak\n\nYahoo!-style messenger on our own Yazak server.\nRooms, PM, Friends, Yahoo! emoticons, Fonts, Ignore, Kick/Ban, Offline messages, password recovery.\n\nServer: free public MQTT brokers (rooms are public).\nLocal Host: " + (online ? me : "-") + "\nProtocol: YazServ/MQTT 3.1.1")
+                .setMessage("Yazak! Messenger V" + ver() + " for Android\n\nDeveloper: vahid  (076one)\nGitHub: github.com/076one/Yazak\n\nYahoo!-style messenger on our own Yazak server.\nRooms, PM, Friends, Yahoo! emoticons, Fonts, Ignore, Kick/Ban, Offline messages, password recovery.\n\nServer: free public MQTT brokers (rooms are public).\nLocal Host: " + (online ? me : "-") + "\nProtocol: YazServ/MQTT 3.1.1")
                 .setNeutralButton("GitHub", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { try { startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/076one/Yazak"))); } catch (Exception e) { } } })
                 .setPositiveButton("OK", null).show();
     }

@@ -22,6 +22,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
     // host, port, mode(tcp|tls|ws|wss), path, label
     static final String[][] SERVERS = {
             {"", "0", "auto", "", "Auto (find a route)"},
+            {"yazak.yicide8111.workers.dev", "443", "wss", "/mqtt", "Yazak! main server"},
             {"broker.emqx.io", "8084", "wss", "/mqtt", "cs1.yazak  (secure web 8084)"},
             {"broker.emqx.io", "8083", "ws", "/mqtt", "cs2.yazak  (web 8083)"},
             {"broker.emqx.io", "1883", "tcp", "", "cs3.yazak  (direct 1883)"},

@@ -1162,6 +1162,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
             JSONArray ban = ri.optJSONArray("ban");
             if (ban != null) for (int i = 0; i < ban.length(); i++) if (ban.optString(i).equalsIgnoreCase(me)) { toast("You are banned from " + real); return; }
         }
+        if (!me.equalsIgnoreCase("vahid") && !room.equalsIgnoreCase(real) && roomCount(real) >= 50) { toast(real + " is full (50/50). Try another room."); return; }
         final String old = room;
         final String nr = real;
         if (!old.isEmpty() && !old.equalsIgnoreCase(nr)) {
@@ -1550,8 +1551,9 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         // online now (not in friends)
         List<String> others = new ArrayList<>();
         for (JSONObject j : presence.values()) { String n = j.optString("n"); if (n.isEmpty() || n.equalsIgnoreCase(me) || buddies.contains(n) || !fresh(j) || j.optString("st").equals("Invisible")) continue; if (!q.isEmpty() && !n.toLowerCase(Locale.ROOT).contains(q)) continue; others.add(n); }
+        if (q.isEmpty()) others.clear(); // non-friends only appear when searched
         if (!others.isEmpty()) {
-            friendsList.addView(groupHdr("Online now (" + others.size() + ")"));
+            friendsList.addView(groupHdr("Search results (" + others.size() + ")"));
             for (String n : others) friendsList.addView(friendRow(n, true, presence.get(n.toLowerCase(Locale.ROOT))));
         }
     }

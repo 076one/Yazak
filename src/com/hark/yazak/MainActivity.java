@@ -246,20 +246,54 @@ public class MainActivity extends Activity implements Mqtt.Listener {
     ImageView bigLogo, coinV; volatile boolean signing, cancelled; ValueAnimator coinAnim;
     LinearLayout formBox, signBox; TextView signId, signStep, signDots; int dotN = 0;
 
-    // YM9 sign-in animation: the silver smiley coin flips while signing in
+    // YM sign-in animation (as in the PC client): the smiley coin flips up off the logo,
+    // then hovers over its shadow, rocking and bobbing until the sign-in ends
+    View coinShadow; android.animation.AnimatorSet coinSet;
+    void stopCoin() {
+        if (coinSet != null) { coinSet.removeAllListeners(); coinSet.cancel(); coinSet = null; }
+        if (coinAnim != null) { coinAnim.cancel(); coinAnim = null; }
+        if (coinV == null) return;
+        coinV.animate().cancel(); coinV.setRotation(0); coinV.setRotationX(0); coinV.setRotationY(0); coinV.setTranslationY(0); coinV.setScaleX(1); coinV.setScaleY(1);
+        if (coinShadow != null) { coinShadow.animate().cancel(); coinShadow.setAlpha(0f); }
+    }
     void spinCoin(final int times) {
         if (coinV == null) return;
-        if (coinAnim != null) coinAnim.cancel();
-        coinV.setRotation(0);
-        coinAnim = ValueAnimator.ofFloat(0f, 360f); coinAnim.setDuration(900);
-        coinAnim.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
-        if (times <= 0) { coinAnim.setRepeatCount(ValueAnimator.INFINITE); coinAnim.setInterpolator(new android.view.animation.LinearInterpolator()); }
-        else coinAnim.setRepeatCount(times - 1);
-        coinAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() { public void onAnimationUpdate(ValueAnimator a) {
-            if (times <= 0 && (!signing || online)) { a.cancel(); coinV.setRotation(0); if (online) spinCoin(1); return; }
-            coinV.setRotation((Float) a.getAnimatedValue()); } });
-        coinAnim.start();
+        stopCoin();
+        coinV.setCameraDistance(coinV.getWidth() * 12f + 1);
+        if (times > 0) { // a single flip on screen open / after sign-in
+            coinAnim = ValueAnimator.ofFloat(0f, 360f); coinAnim.setDuration(900); coinAnim.setRepeatCount(times - 1);
+            coinAnim.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+            coinAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() { public void onAnimationUpdate(ValueAnimator a) { coinV.setRotationY((Float) a.getAnimatedValue()); } });
+            coinAnim.start(); return;
+        }
+        final float lift = -coinV.getHeight() * 0.22f;
+        // 1) lying flat, it tips up and rises
+        android.animation.ObjectAnimator up = android.animation.ObjectAnimator.ofPropertyValuesHolder(coinV,
+                android.animation.PropertyValuesHolder.ofFloat("rotationX", 75f, -12f, 0f),
+                android.animation.PropertyValuesHolder.ofFloat("translationY", coinV.getHeight() * 0.10f, lift));
+        up.setDuration(650); up.setInterpolator(new android.view.animation.DecelerateInterpolator());
+        // 2) hover: rock left/right and bob, shadow breathing under it
+        android.animation.ObjectAnimator rock = android.animation.ObjectAnimator.ofFloat(coinV, "rotationY", 0f, 38f, 0f, -38f, 0f);
+        rock.setDuration(1600); rock.setRepeatCount(ValueAnimator.INFINITE); rock.setInterpolator(new android.view.animation.LinearInterpolator());
+        android.animation.ObjectAnimator bob = android.animation.ObjectAnimator.ofFloat(coinV, "translationY", lift, lift * 1.35f, lift);
+        bob.setDuration(800); bob.setRepeatCount(ValueAnimator.INFINITE); bob.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+        android.animation.AnimatorSet hover = new android.animation.AnimatorSet(); hover.playTogether(rock, bob);
+        if (coinShadow != null) {
+            coinShadow.setAlpha(0f); coinShadow.animate().alpha(1f).setDuration(650).start();
+            android.animation.ObjectAnimator sh = android.animation.ObjectAnimator.ofPropertyValuesHolder(coinShadow,
+                    android.animation.PropertyValuesHolder.ofFloat("scaleX", 1f, 0.82f, 1f), android.animation.PropertyValuesHolder.ofFloat("scaleY", 1f, 0.82f, 1f));
+            sh.setDuration(800); sh.setRepeatCount(ValueAnimator.INFINITE); hover.playTogether(rock, bob, sh);
+        }
+        coinSet = new android.animation.AnimatorSet(); coinSet.playSequentially(up, hover);
+        coinSet.addListener(new android.animation.AnimatorListenerAdapter() { });
+        coinSet.start();
+        ui.post(coinWatch);
     }
+    final Runnable coinWatch = new Runnable() { public void run() {
+        if (coinSet == null) return;
+        if (!signing || online) { boolean on = online; stopCoin(); if (on) spinCoin(1); return; }
+        ui.postDelayed(this, 200);
+    } };
 
 
     TextView menuText(String t, View.OnClickListener l) {
@@ -341,8 +375,15 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         int coinSz = Math.round(LW * 82f / 180f);
         FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(coinSz, coinSz);
         cl.leftMargin = Math.round(LW * 85f / 180f); cl.topMargin = Math.round(LH * 64f / 164f);
+        View shadow = new View(this); GradientDrawable shd = new GradientDrawable(); shd.setShape(GradientDrawable.OVAL);
+        shd.setGradientType(GradientDrawable.RADIAL_GRADIENT); shd.setColors(new int[]{0x66000000, 0x00000000}); shd.setGradientRadius(coinSz * 0.36f);
+        shadow.setBackground(shd); shadow.setAlpha(0f); coinShadow = shadow;
+        FrameLayout.LayoutParams shl = new FrameLayout.LayoutParams(Math.round(coinSz * 0.75f), dp(9));
+        shl.leftMargin = cl.leftMargin + Math.round(coinSz * 0.12f); shl.topMargin = cl.topMargin + coinSz - dp(2);
+        logoF.addView(shadow, shl);
         logoF.addView(coin, cl);
-        body.addView(logoF, mar(lp(LW, LH, 0), 0, 22, 0, 22));
+        int LHx = Math.max(LH, shl.topMargin + dp(10));
+        body.addView(logoF, mar(lp(LW, LHx, 0), 0, 22, 0, 22));
         coin.post(new Runnable() { public void run() { spinCoin(1); } });
 
         LinearLayout box = col(); box.setPadding(dp(4), dp(4), dp(4), dp(4));
@@ -350,10 +391,9 @@ public class MainActivity extends Activity implements Mqtt.Listener {
 
         // YM9 "Signing in..." state: the form is replaced by the ID, a status line and a Cancel button
         LinearLayout sbx = col(); sbx.setGravity(Gravity.CENTER_HORIZONTAL); sbx.setPadding(dp(4), dp(10), dp(4), dp(4)); sbx.setVisibility(View.GONE);
-        signId = label("", 15, 0xFF000000); signId.setTypeface(Typeface.DEFAULT_BOLD); signId.setGravity(Gravity.CENTER);
-        sbx.addView(signId, mar(lp(M, W, 0), 0, 6, 0, 10));
-        signDots = label("Signing in", 13.5f, 0xFF333333); signDots.setGravity(Gravity.CENTER);
-        sbx.addView(signDots, mar(lp(M, W, 0), 0, 0, 0, 6));
+        signId = label("", 1, 0xFF000000); signId.setVisibility(View.GONE); sbx.addView(signId);
+        signDots = label("Connecting to Yazak!", 13.5f, 0xFF1C4FA8); signDots.setGravity(Gravity.CENTER);
+        sbx.addView(signDots, mar(lp(M, W, 0), 0, 0, 0, 8));
         signStep = label("", 11.5f, 0xFF777777); signStep.setGravity(Gravity.CENTER);
         sbx.addView(signStep, mar(lp(M, W, 0), 0, 0, 0, 22));
         TextView cancel = label("Cancel", 14, 0xFF000000); cancel.setGravity(Gravity.CENTER);
@@ -363,8 +403,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         cancel.setBackground(cb2); cancel.setPadding(0, dp(6), 0, dp(6)); cancel.setClickable(true);
         cancel.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { cancelSignIn(); } });
         sbx.addView(cancel, lp(dp(110), W, 0));
-        TextView sdev = label("Yazak! Messenger V" + ver(), 11, 0xFF888888); sdev.setGravity(Gravity.CENTER);
-        sbx.addView(sdev, mar(lp(M, W, 0), 0, 40, 0, 8));
+
         body.addView(sbx, lp(dp(250), W, 0)); signBox = sbx;
 
         uName = field("", false); uPass = field("", true);
@@ -429,8 +468,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
 
     final Runnable dotsTick = new Runnable() { public void run() {
         if (signDots == null || signBox == null || signBox.getVisibility() != View.VISIBLE) return;
-        dotN = (dotN + 1) % 4; StringBuilder b = new StringBuilder("Signing in"); for (int i = 0; i < dotN; i++) b.append('.');
-        signDots.setText(b.toString()); ui.postDelayed(this, 450);
+        signDots.setText("Connecting to Yazak! as " + signId.getText()); ui.postDelayed(this, 450);
     } };
     void showSigning(final boolean on, final String id) {
         ui.post(new Runnable() { public void run() {
@@ -438,7 +476,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
             ui.removeCallbacks(dotsTick);
             formBox.setVisibility(on ? View.GONE : View.VISIBLE);
             signBox.setVisibility(on ? View.VISIBLE : View.GONE);
-            if (on) { signId.setText(id); signStep.setText(""); dotN = 0; signDots.setText("Signing in"); ui.post(dotsTick); }
+            if (on) { signId.setText(id); signStep.setText(""); dotN = 0; signDots.setText("Connecting to Yazak! as " + id); ui.post(dotsTick); }
         } });
     }
     void cancelSignIn() {

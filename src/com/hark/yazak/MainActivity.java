@@ -243,7 +243,8 @@ public class MainActivity extends Activity implements Mqtt.Listener {
     // ---------- LOGIN (Yazak Status window) ----------
     EditText uName, uPass; CheckBox remember, invis, autoJoin; Spinner server;
 
-    ImageView bigLogo, coinV; volatile boolean signing; ValueAnimator coinAnim;
+    ImageView bigLogo, coinV; volatile boolean signing, cancelled; ValueAnimator coinAnim;
+    LinearLayout formBox, signBox; TextView signId, signStep, signDots; int dotN = 0;
 
     // YM9 sign-in animation: the silver smiley coin flips while signing in
     void spinCoin(final int times) {
@@ -345,7 +346,26 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         coin.post(new Runnable() { public void run() { spinCoin(1); } });
 
         LinearLayout box = col(); box.setPadding(dp(4), dp(4), dp(4), dp(4));
-        body.addView(box, lp(dp(250), W, 0));
+        body.addView(box, lp(dp(250), W, 0)); formBox = box;
+
+        // YM9 "Signing in..." state: the form is replaced by the ID, a status line and a Cancel button
+        LinearLayout sbx = col(); sbx.setGravity(Gravity.CENTER_HORIZONTAL); sbx.setPadding(dp(4), dp(10), dp(4), dp(4)); sbx.setVisibility(View.GONE);
+        signId = label("", 15, 0xFF000000); signId.setTypeface(Typeface.DEFAULT_BOLD); signId.setGravity(Gravity.CENTER);
+        sbx.addView(signId, mar(lp(M, W, 0), 0, 6, 0, 10));
+        signDots = label("Signing in", 13.5f, 0xFF333333); signDots.setGravity(Gravity.CENTER);
+        sbx.addView(signDots, mar(lp(M, W, 0), 0, 0, 0, 6));
+        signStep = label("", 11.5f, 0xFF777777); signStep.setGravity(Gravity.CENTER);
+        sbx.addView(signStep, mar(lp(M, W, 0), 0, 0, 0, 22));
+        TextView cancel = label("Cancel", 14, 0xFF000000); cancel.setGravity(Gravity.CENTER);
+        StateListDrawable cb2 = new StateListDrawable();
+        cb2.addState(new int[]{android.R.attr.state_pressed}, grad(new int[]{0xFFE3E2DA, 0xFFCDCAC3}, 3, 1, 0xFF003C74));
+        cb2.addState(new int[]{}, grad(new int[]{0xFFFFFFFF, 0xFFF0F0EA, 0xFFD6D0C5}, 3, 1, 0xFF003C74));
+        cancel.setBackground(cb2); cancel.setPadding(0, dp(6), 0, dp(6)); cancel.setClickable(true);
+        cancel.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { cancelSignIn(); } });
+        sbx.addView(cancel, lp(dp(110), W, 0));
+        TextView sdev = label("Yazak! Messenger V" + ver(), 11, 0xFF888888); sdev.setGravity(Gravity.CENTER);
+        sbx.addView(sdev, mar(lp(M, W, 0), 0, 40, 0, 8));
+        body.addView(sbx, lp(dp(250), W, 0)); signBox = sbx;
 
         uName = field("", false); uPass = field("", true);
         uName.setText(sp.getString("user", ""));
@@ -407,6 +427,28 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         TextView t = label(l, 13, 0xFF000000); r.addView(t, lp(dp(78), W, 0)); r.addView(f, lp(0, W, 1)); return r;
     }
 
+    final Runnable dotsTick = new Runnable() { public void run() {
+        if (signDots == null || signBox == null || signBox.getVisibility() != View.VISIBLE) return;
+        dotN = (dotN + 1) % 4; StringBuilder b = new StringBuilder("Signing in"); for (int i = 0; i < dotN; i++) b.append('.');
+        signDots.setText(b.toString()); ui.postDelayed(this, 450);
+    } };
+    void showSigning(final boolean on, final String id) {
+        ui.post(new Runnable() { public void run() {
+            if (formBox == null || signBox == null) return;
+            ui.removeCallbacks(dotsTick);
+            formBox.setVisibility(on ? View.GONE : View.VISIBLE);
+            signBox.setVisibility(on ? View.VISIBLE : View.GONE);
+            if (on) { signId.setText(id); signStep.setText(""); dotN = 0; signDots.setText("Signing in"); ui.post(dotsTick); }
+        } });
+    }
+    void cancelSignIn() {
+        cancelled = true; signing = false; wantOnline = false; reconnecting = false;
+        ui.removeCallbacks(reconnectNow); ui.removeCallbacks(watchdog);
+        final Mqtt m = mq; mq = null; online = false;
+        if (m != null) new Thread(new Runnable() { public void run() { try { m.disconnect(); } catch (Exception e) { } } }).start();
+        showSigning(false, ""); logL("Sign in cancelled.");
+    }
+
     void logL(final String s) {
         ui.post(new Runnable() { public void run() {
             if (loginStatus == null) return;
@@ -414,6 +456,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
             String[] lines = (cur.isEmpty() ? s : cur + "\n" + s).split("\n");
             StringBuilder b = new StringBuilder(); for (int i = Math.max(0, lines.length - 8); i < lines.length; i++) { if (b.length() > 0) b.append("\n"); b.append(lines[i]); }
             loginStatus.setText(b.toString());
+            if (signStep != null && signBox != null && signBox.getVisibility() == View.VISIBLE) signStep.setText(s.trim());
         } });
     }
 
@@ -587,7 +630,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
                 .putBoolean("inv", invis.isChecked()).putBoolean("aj", autoJoin.isChecked()).putInt("srv", si).apply();
         registering = reg;
         logL((reg ? "Creating Yazak ID " : "Connecting as ") + n + " via " + SERVERS[si][4] + " ...");
-        signing = true; spinCoin(0);
+        cancelled = false; signing = true; spinCoin(0); showSigning(true, n);
         new Thread(new Runnable() { public void run() { loginWork(n, p, reg, si); } }).start();
     }
 
@@ -609,6 +652,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
                 catch (Exception e) { lastErr = String.valueOf(e.getMessage()); if (si == 0) logL("  ✘ " + (lastErr.length() > 60 ? lastErr.substring(0, 60) : lastErr)); }
             }
             if (m == null) throw new Exception(lastErr);
+            if (cancelled) { try { m.disconnect(); } catch (Exception x) { } return; }
             sp.edit().putInt("lastok", activeSrv).apply();
             final int used = activeSrv;
             mq = m; meKey = key; me = n;
@@ -658,6 +702,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
                 me = acct.optString("n", n);
                 if (acct.optString("q").isEmpty()) ui.post(new Runnable() { public void run() { toast("Tip: set a security question in Preferences > General"); } });
             }
+            if (cancelled) { try { m.disconnect(); } catch (Exception x) { } mq = null; return; }
             m.unsubscribe(P + "a/" + key);
             loadLocal();
             pmLogs.clear(); loadAllHist();
@@ -685,18 +730,20 @@ public class MainActivity extends Activity implements Mqtt.Listener {
                         try { mm.subscribe(P + "r/" + roomKey(rr) + "/m", 0); mm.subscribe(P + "r/" + roomKey(rr) + "/c", 0); mm.subscribe(P + "r/" + roomKey(rr) + "/i", 0); } catch (Exception e) { }
                     } }).start();
                     pubPresence();
-                } else { signing = false; showFriends(); }
+                } else { signing = false; showSigning(false, ""); showFriends(); }
             } });
             startHeartbeat();
         } catch (Exception e) {
             logL("Error! Can't connect: " + e.getMessage() + (server.getSelectedItemPosition() == 0 ? " — no route worked. Try with VPN on/off." : " — pick Auto or another Chat Server."));
             try { if (mq != null) mq.disconnect(); } catch (Exception x) { }
             mq = null; online = false; signing = false;
+            if (cancelled) return;
+            showSigning(false, "");
             if (wantOnline) ui.postDelayed(reconnectNow, 10000);
         }
     }
 
-    void fail(Mqtt m, String s) { signing = false; synchronized (earlyQ) { earlyQ.clear(); } logL(s); m.disconnect(); mq = null; online = false; }
+    void fail(Mqtt m, String s) { showSigning(false, ""); signing = false; synchronized (earlyQ) { earlyQ.clear(); } logL(s); m.disconnect(); mq = null; online = false; }
 
     void loadLocal() {
         buddies.clear(); buddies.addAll(sp.getStringSet("bud_" + meKey, new HashSet<String>()));

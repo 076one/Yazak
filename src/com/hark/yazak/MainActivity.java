@@ -641,9 +641,21 @@ public class MainActivity extends Activity implements Mqtt.Listener {
 
     void loadLocal() {
         buddies.clear(); buddies.addAll(sp.getStringSet("bud_" + meKey, new HashSet<String>()));
+        pendingReq.clear(); pendingReq.addAll(sp.getStringSet("pend_" + meKey, new HashSet<String>()));
         try { myProfile = new JSONObject(sp.getString("pf_" + meKey, "{}")); } catch (Exception e) { myProfile = new JSONObject(); }
     }
 
+    final Set<String> pendingReq = new HashSet<>();
+    void savePending() { sp.edit().putStringSet("pend_" + meKey, new HashSet<String>(pendingReq)).apply(); }
+    void sendCtl(final String to, final String t) {
+        new Thread(new Runnable() { public void run() { try { pub(P + "p/" + to.toLowerCase(Locale.ROOT), new JSONObject().put("t", t).put("from", me), 1, false); } catch (Exception e) { } } }).start();
+    }
+    String pendKey(String n) { for (String k : pendingReq) if (k.equalsIgnoreCase(n)) return k; return null; }
+    void acceptFriend(String from) {
+        if (!buddies.contains(from)) buddies.add(from);
+        String k = pendKey(from); if (k != null) { pendingReq.remove(k); savePending(); }
+        saveBuddies(); refreshBuddies(); refreshUsers();
+    }
     void saveBuddies() { sp.edit().putStringSet("bud_" + meKey, new HashSet<String>(buddies)).apply(); }
 
     Thread hb;
@@ -1295,8 +1307,9 @@ public class MainActivity extends Activity implements Mqtt.Listener {
 
     void addBuddy(String n) {
         if (n.equalsIgnoreCase(me)) { buddies.add(me); saveBuddies(); toast("You're on your Buddy List"); refreshBuddies(); return; }
-        buddies.add(n); saveBuddies(); toast(n + " added to buddies");
-        try { pub(P + "p/" + n.toLowerCase(Locale.ROOT), new JSONObject().put("t", "breq").put("from", me), 1, false); } catch (Exception e) { }
+        if (containsIgnoreCase(new ArrayList<String>(buddies), n)) { toast(n + " is already your friend"); return; }
+        pendingReq.add(n); savePending(); toast("Friend request sent to " + n);
+        sendCtl(n, "breq");
         refreshUsers(); refreshBuddies();
     }
 
@@ -1547,6 +1560,10 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         if (buddies.isEmpty()) {
             TextView e = label("No friends yet.\nTap “Add Contact” to add a Yazak! ID, or long-press someone in a chat room.", 13, 0xFF777777);
             e.setGravity(Gravity.CENTER); e.setPadding(dp(16), dp(24), dp(16), dp(24)); friendsList.addView(e, lp(M, W, 0));
+        }
+        if (!pendingReq.isEmpty() && q.isEmpty()) {
+            friendsList.addView(groupHdr("Pending requests (" + pendingReq.size() + ")"));
+            for (String b : pendingReq) friendsList.addView(friendRow(b, false, null));
         }
         // online now (not in friends)
         List<String> others = new ArrayList<>();
@@ -1939,7 +1956,17 @@ public class MainActivity extends Activity implements Mqtt.Listener {
             if (from.equalsIgnoreCase(pmWith)) { pmTyping.setText(from + " is typing..."); ui.removeCallbacks(clearTyping); ui.postDelayed(clearTyping, 5000); }
             return;
         }
-        if (t.equals("breq")) { sysLine(from + " added you as a buddy.", 0xFF0066CC); return; }
+        if (t.equals("breq")) {
+            if (containsIgnoreCase(new ArrayList<String>(buddies), from) || pendKey(from) != null) { acceptFriend(from); sendCtl(from, "bacc"); return; }
+            ymSound(R.raw.ym_message);
+            new AlertDialog.Builder(this).setTitle("Friend Request").setMessage(from + " wants to add you to their Friends list.")
+                .setPositiveButton("Accept", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { acceptFriend(from); sendCtl(from, "bacc"); toast(from + " is now your friend"); } })
+                .setNegativeButton("Decline", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { sendCtl(from, "bdec"); } })
+                .setCancelable(false).show();
+            return;
+        }
+        if (t.equals("bacc")) { if (pendKey(from) != null) { acceptFriend(from); ymSound(R.raw.ym_message); sysLine(from + " accepted your friend request.", 0xFF008000); toast(from + " accepted your friend request"); } return; }
+        if (t.equals("bdec")) { String k = pendKey(from); if (k != null) { pendingReq.remove(k); savePending(); refreshBuddies(); toast(from + " declined your friend request"); } return; }
         if (!pmOn && !buddies.contains(from)) return;
         String with = from; for (String k : pmLogs.keySet()) if (k.equalsIgnoreCase(from)) with = k;
         addPmLine(with, from, j.optString("text"), j.optJSONObject("style"), j.optBoolean("buzz"), j.optLong("ts"));

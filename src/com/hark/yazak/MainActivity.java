@@ -324,24 +324,13 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         coinSet.start();
     }
 
+    // the real YM laughing smiley (assets/ysmile.png, eyes-closed frame ysmile_b.png)
+    Bitmap smOpen, smBlink;
     Bitmap smiley(int sz, boolean blink) {
-        Bitmap b = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888); Canvas cv = new Canvas(b);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG); float r = sz * 0.46f, cx = sz / 2f, cy = sz / 2f;
-        p.setColor(0x40000000); cv.drawOval(new RectF(cx - r * 0.8f, cy + r * 0.86f, cx + r * 0.8f, cy + r * 1.06f), p);
-        p.setShader(new RadialGradient(cx - r * 0.3f, cy - r * 0.4f, r * 1.5f, new int[]{0xFFFFF6A0, 0xFFFFD21C, 0xFFE89A00}, new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
-        cv.drawCircle(cx, cy, r, p); p.setShader(null);
-        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(sz * 0.018f); p.setColor(0xFFB06A00); cv.drawCircle(cx, cy, r, p); p.setStyle(Paint.Style.FILL);
-        p.setColor(0xFF1A2440);
-        if (blink) { p.setStrokeWidth(sz * 0.035f); p.setStrokeCap(Paint.Cap.ROUND); cv.drawLine(cx - r * 0.42f, cy - r * 0.3f, cx - r * 0.16f, cy - r * 0.3f, p); cv.drawLine(cx + r * 0.16f, cy - r * 0.3f, cx + r * 0.42f, cy - r * 0.3f, p); }
-        else { cv.drawOval(new RectF(cx - r * 0.36f, cy - r * 0.5f, cx - r * 0.2f, cy - r * 0.12f), p); cv.drawOval(new RectF(cx + r * 0.2f, cy - r * 0.5f, cx + r * 0.36f, cy - r * 0.12f), p); }
-        RectF m = new RectF(cx - r * 0.62f, cy - r * 0.08f, cx + r * 0.62f, cy + r * 0.74f);
-        Path mouth = new Path(); mouth.moveTo(m.left, cy + r * 0.02f); mouth.quadTo(cx, cy + r * 0.14f, m.right, cy + r * 0.02f); mouth.quadTo(cx, cy + r * 1.05f, m.left, cy + r * 0.02f); mouth.close();
-        p.setColor(0xFF7A0E00); cv.drawPath(mouth, p);
-        cv.save(); cv.clipPath(mouth);
-        p.setShader(new LinearGradient(0, cy, 0, cy + r * 0.7f, 0xFFFF3B1E, 0xFFC40E00, Shader.TileMode.CLAMP)); cv.drawRect(m.left, cy, m.right, cy + r, p); p.setShader(null);
-        p.setColor(0xFFFFFFFF); cv.drawRect(m.left, cy - r * 0.1f, m.right, cy + r * 0.2f, p);
-        cv.restore();
-        return b;
+        try {
+            if (smOpen == null) { smOpen = BitmapFactory.decodeStream(getAssets().open("ysmile.png")); smBlink = BitmapFactory.decodeStream(getAssets().open("ysmile_b.png")); }
+        } catch (Exception e) { return coinBmp; }
+        return blink ? smBlink : smOpen;
     }
 
 

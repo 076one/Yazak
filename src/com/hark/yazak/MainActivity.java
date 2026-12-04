@@ -259,21 +259,24 @@ public class MainActivity extends Activity implements Mqtt.Listener {
     void spinCoin(final int times) {
         if (coinV == null) return;
         stopCoin();
-        coinV.setCameraDistance(coinV.getWidth() * 12f + 1);
+        coinV.setCameraDistance(getResources().getDisplayMetrics().density * 8000f);
+        coinV.setPivotX(coinV.getWidth() / 2f); coinV.setPivotY(coinV.getHeight() / 2f);
         if (times > 0) { // a single flip on screen open / after sign-in
             coinAnim = ValueAnimator.ofFloat(0f, 360f); coinAnim.setDuration(900); coinAnim.setRepeatCount(times - 1);
             coinAnim.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
-            coinAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() { public void onAnimationUpdate(ValueAnimator a) { coinV.setRotationY((Float) a.getAnimatedValue()); } });
+            coinAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() { public void onAnimationUpdate(ValueAnimator a) { float c = (float) Math.cos(Math.toRadians((Float) a.getAnimatedValue())); coinV.setScaleX(Math.abs(c) < 0.06f ? 0.06f : Math.abs(c)); } });
             coinAnim.start(); return;
         }
         final float lift = -coinV.getHeight() * 0.22f;
         // 1) lying flat, it tips up and rises
         android.animation.ObjectAnimator up = android.animation.ObjectAnimator.ofPropertyValuesHolder(coinV,
-                android.animation.PropertyValuesHolder.ofFloat("rotationX", 75f, -12f, 0f),
+                android.animation.PropertyValuesHolder.ofFloat("scaleY", 0.3f, 1.06f, 1f),
                 android.animation.PropertyValuesHolder.ofFloat("translationY", coinV.getHeight() * 0.10f, lift));
         up.setDuration(650); up.setInterpolator(new android.view.animation.DecelerateInterpolator());
         // 2) hover: rock left/right and bob, shadow breathing under it
-        android.animation.ObjectAnimator rock = android.animation.ObjectAnimator.ofFloat(coinV, "rotationY", 0f, 38f, 0f, -38f, 0f);
+        android.animation.ObjectAnimator rock = android.animation.ObjectAnimator.ofPropertyValuesHolder(coinV,
+                android.animation.PropertyValuesHolder.ofFloat("scaleX", 1f, 0.8f, 1f, 0.8f, 1f),
+                android.animation.PropertyValuesHolder.ofFloat("rotation", 0f, 7f, 0f, -7f, 0f));
         rock.setDuration(1600); rock.setRepeatCount(ValueAnimator.INFINITE); rock.setInterpolator(new android.view.animation.LinearInterpolator());
         android.animation.ObjectAnimator bob = android.animation.ObjectAnimator.ofFloat(coinV, "translationY", lift, lift * 1.35f, lift);
         bob.setDuration(800); bob.setRepeatCount(ValueAnimator.INFINITE); bob.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());

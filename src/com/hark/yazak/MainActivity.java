@@ -248,13 +248,15 @@ public class MainActivity extends Activity implements Mqtt.Listener {
 
     // YM sign-in animation (as in the PC client): the smiley coin flips up off the logo,
     // then hovers over its shadow, rocking and bobbing until the sign-in ends
-    View coinShadow; android.animation.AnimatorSet coinSet;
+    View coinShadow, sparkV; Bitmap coinBmp; android.animation.AnimatorSet coinSet;
     void stopCoin() {
         if (coinSet != null) { coinSet.removeAllListeners(); coinSet.cancel(); coinSet = null; }
         if (coinAnim != null) { coinAnim.cancel(); coinAnim = null; }
         if (coinV == null) return;
         coinV.animate().cancel(); coinV.setRotation(0); coinV.setRotationX(0); coinV.setRotationY(0); coinV.setTranslationY(0); coinV.setScaleX(1); coinV.setScaleY(1);
-        if (coinShadow != null) { coinShadow.animate().cancel(); coinShadow.setAlpha(0f); }
+        coinV.clearColorFilter(); if (coinBmp != null) coinV.setImageBitmap(coinBmp);
+        if (sparkV != null) sparkV.setVisibility(View.INVISIBLE);
+        if (coinShadow != null) { coinShadow.animate().cancel(); coinShadow.setAlpha(0f); coinShadow.setScaleX(1); coinShadow.setScaleY(1); }
     }
     void spinCoin(final int times) {
         if (coinV == null) return;
@@ -267,36 +269,80 @@ public class MainActivity extends Activity implements Mqtt.Listener {
             coinAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() { public void onAnimationUpdate(ValueAnimator a) { float c = (float) Math.cos(Math.toRadians((Float) a.getAnimatedValue())); coinV.setScaleX(Math.abs(c) < 0.06f ? 0.06f : Math.abs(c)); } });
             coinAnim.start(); return;
         }
-        final float lift = -coinV.getHeight() * 0.22f;
-        // 1) lying flat, it tips up and rises
-        android.animation.ObjectAnimator up = android.animation.ObjectAnimator.ofPropertyValuesHolder(coinV,
-                android.animation.PropertyValuesHolder.ofFloat("scaleY", 0.3f, 1.06f, 1f),
-                android.animation.PropertyValuesHolder.ofFloat("translationY", coinV.getHeight() * 0.10f, lift));
-        up.setDuration(650); up.setInterpolator(new android.view.animation.DecelerateInterpolator());
-        // 2) hover: rock left/right and bob, shadow breathing under it
-        android.animation.ObjectAnimator rock = android.animation.ObjectAnimator.ofPropertyValuesHolder(coinV,
-                android.animation.PropertyValuesHolder.ofFloat("scaleX", 1f, 0.8f, 1f, 0.8f, 1f),
-                android.animation.PropertyValuesHolder.ofFloat("rotation", 0f, 7f, 0f, -7f, 0f));
-        rock.setDuration(1600); rock.setRepeatCount(ValueAnimator.INFINITE); rock.setInterpolator(new android.view.animation.LinearInterpolator());
-        android.animation.ObjectAnimator bob = android.animation.ObjectAnimator.ofFloat(coinV, "translationY", lift, lift * 1.35f, lift);
-        bob.setDuration(800); bob.setRepeatCount(ValueAnimator.INFINITE); bob.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
-        android.animation.AnimatorSet hover = new android.animation.AnimatorSet(); hover.playTogether(rock, bob);
-        if (coinShadow != null) {
-            coinShadow.setAlpha(0f); coinShadow.animate().alpha(1f).setDuration(650).start();
-            android.animation.ObjectAnimator sh = android.animation.ObjectAnimator.ofPropertyValuesHolder(coinShadow,
-                    android.animation.PropertyValuesHolder.ofFloat("scaleX", 1f, 0.82f, 1f), android.animation.PropertyValuesHolder.ofFloat("scaleY", 1f, 0.82f, 1f));
-            sh.setDuration(800); sh.setRepeatCount(ValueAnimator.INFINITE); hover.playTogether(rock, bob, sh);
-        }
-        coinSet = new android.animation.AnimatorSet(); coinSet.playSequentially(up, hover);
-        coinSet.addListener(new android.animation.AnimatorListenerAdapter() { });
-        coinSet.start();
-        ui.post(coinWatch);
+        // while connecting the silver coin sits still and a sparkle circles the "!" (as in YM)
+        if (sparkV == null) return;
+        sparkV.setAlpha(0f); sparkV.setVisibility(View.VISIBLE);
+        final float cx = sparkV.getLeft(), cy = sparkV.getTop(), r = coinV.getWidth() * 0.28f;
+        coinAnim = ValueAnimator.ofFloat(0f, 1f); coinAnim.setDuration(1400); coinAnim.setRepeatCount(ValueAnimator.INFINITE);
+        coinAnim.setInterpolator(new android.view.animation.LinearInterpolator());
+        coinAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() { public void onAnimationUpdate(ValueAnimator a) {
+            float t = (Float) a.getAnimatedValue(); double ang = t * Math.PI * 2;
+            sparkV.setTranslationX((float) (Math.cos(ang) * r * 0.55f)); sparkV.setTranslationY((float) (Math.sin(ang) * r));
+            sparkV.setAlpha((float) (0.35 + 0.65 * Math.abs(Math.sin(ang * 1.5)))); sparkV.setRotation(t * 180f);
+            float sc = 0.7f + 0.5f * (float) Math.abs(Math.sin(ang)); sparkV.setScaleX(sc); sparkV.setScaleY(sc);
+        } });
+        coinAnim.start();
     }
-    final Runnable coinWatch = new Runnable() { public void run() {
-        if (coinSet == null) return;
-        if (!signing || online) { boolean on = online; stopCoin(); if (on) spinCoin(1); return; }
-        ui.postDelayed(this, 200);
-    } };
+
+    // sign-in succeeded: the coin turns gold, hops and flips over its shadow, lands as the laughing smiley and blinks
+    void celebrate(final Runnable then) {
+        if (coinV == null || coinV.getWidth() == 0) { then.run(); return; }
+        stopCoin();
+        final ImageView c = coinV; final float h = c.getHeight();
+        final ValueAnimator gold = ValueAnimator.ofFloat(0f, 1f); gold.setDuration(450);
+        gold.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() { public void onAnimationUpdate(ValueAnimator a) {
+            float t = (Float) a.getAnimatedValue();
+            int mul = (Integer) new android.animation.ArgbEvaluator().evaluate(t, 0xFFFFFFFF, 0xFFFFC21A);
+            int add = (Integer) new android.animation.ArgbEvaluator().evaluate(t, 0xFF000000, 0xFF3A2000);
+            c.setColorFilter(new android.graphics.LightingColorFilter(mul & 0xFFFFFF, add & 0xFFFFFF));
+        } });
+        android.animation.ObjectAnimator squash = android.animation.ObjectAnimator.ofPropertyValuesHolder(c,
+                android.animation.PropertyValuesHolder.ofFloat("scaleY", 1f, 0.55f), android.animation.PropertyValuesHolder.ofFloat("scaleX", 1f, 1.15f),
+                android.animation.PropertyValuesHolder.ofFloat("translationY", 0f, h * 0.2f));
+        squash.setDuration(160);
+        ValueAnimator hop = ValueAnimator.ofFloat(0f, 1f); hop.setDuration(620);
+        hop.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() { public void onAnimationUpdate(ValueAnimator a) {
+            float t = (Float) a.getAnimatedValue();
+            c.setTranslationY((float) (-Math.sin(t * Math.PI) * h * 0.45f));
+            float k = (float) Math.abs(Math.cos(t * Math.PI * 2)); c.setScaleX(Math.max(0.06f, k)); c.setScaleY(1f);
+            if (coinShadow != null) { coinShadow.setAlpha(0.4f + 0.6f * (float) Math.sin(t * Math.PI)); float ss = 1f - 0.35f * (float) Math.sin(t * Math.PI); coinShadow.setScaleX(ss); coinShadow.setScaleY(ss); }
+        } });
+        hop.addListener(new android.animation.AnimatorListenerAdapter() { public void onAnimationEnd(android.animation.Animator a) {
+            c.clearColorFilter(); c.setImageBitmap(smiley(c.getWidth(), false));
+            if (coinShadow != null) coinShadow.setAlpha(0f);
+        } });
+        android.animation.ObjectAnimator land = android.animation.ObjectAnimator.ofPropertyValuesHolder(c,
+                android.animation.PropertyValuesHolder.ofFloat("scaleY", 0.85f, 1.08f, 1f), android.animation.PropertyValuesHolder.ofFloat("scaleX", 1.1f, 0.96f, 1f),
+                android.animation.PropertyValuesHolder.ofFloat("translationY", 0f));
+        land.setDuration(280);
+        coinSet = new android.animation.AnimatorSet(); coinSet.playSequentially(gold, squash, hop, land);
+        coinSet.addListener(new android.animation.AnimatorListenerAdapter() { public void onAnimationEnd(android.animation.Animator a) {
+            ui.postDelayed(new Runnable() { public void run() { c.setImageBitmap(smiley(c.getWidth(), true)); } }, 350);
+            ui.postDelayed(new Runnable() { public void run() { c.setImageBitmap(smiley(c.getWidth(), false)); } }, 480);
+            ui.postDelayed(then, 900);
+        } });
+        coinSet.start();
+    }
+
+    Bitmap smiley(int sz, boolean blink) {
+        Bitmap b = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888); Canvas cv = new Canvas(b);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG); float r = sz * 0.46f, cx = sz / 2f, cy = sz / 2f;
+        p.setColor(0x40000000); cv.drawOval(new RectF(cx - r * 0.8f, cy + r * 0.86f, cx + r * 0.8f, cy + r * 1.06f), p);
+        p.setShader(new RadialGradient(cx - r * 0.3f, cy - r * 0.4f, r * 1.5f, new int[]{0xFFFFF6A0, 0xFFFFD21C, 0xFFE89A00}, new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        cv.drawCircle(cx, cy, r, p); p.setShader(null);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(sz * 0.018f); p.setColor(0xFFB06A00); cv.drawCircle(cx, cy, r, p); p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFF1A2440);
+        if (blink) { p.setStrokeWidth(sz * 0.035f); p.setStrokeCap(Paint.Cap.ROUND); cv.drawLine(cx - r * 0.42f, cy - r * 0.3f, cx - r * 0.16f, cy - r * 0.3f, p); cv.drawLine(cx + r * 0.16f, cy - r * 0.3f, cx + r * 0.42f, cy - r * 0.3f, p); }
+        else { cv.drawOval(new RectF(cx - r * 0.36f, cy - r * 0.5f, cx - r * 0.2f, cy - r * 0.12f), p); cv.drawOval(new RectF(cx + r * 0.2f, cy - r * 0.5f, cx + r * 0.36f, cy - r * 0.12f), p); }
+        RectF m = new RectF(cx - r * 0.62f, cy - r * 0.08f, cx + r * 0.62f, cy + r * 0.74f);
+        Path mouth = new Path(); mouth.moveTo(m.left, cy + r * 0.02f); mouth.quadTo(cx, cy + r * 0.14f, m.right, cy + r * 0.02f); mouth.quadTo(cx, cy + r * 1.05f, m.left, cy + r * 0.02f); mouth.close();
+        p.setColor(0xFF7A0E00); cv.drawPath(mouth, p);
+        cv.save(); cv.clipPath(mouth);
+        p.setShader(new LinearGradient(0, cy, 0, cy + r * 0.7f, 0xFFFF3B1E, 0xFFC40E00, Shader.TileMode.CLAMP)); cv.drawRect(m.left, cy, m.right, cy + r, p); p.setShader(null);
+        p.setColor(0xFFFFFFFF); cv.drawRect(m.left, cy - r * 0.1f, m.right, cy + r * 0.2f, p);
+        cv.restore();
+        return b;
+    }
 
 
     TextView menuText(String t, View.OnClickListener l) {
@@ -384,7 +430,13 @@ public class MainActivity extends Activity implements Mqtt.Listener {
         FrameLayout.LayoutParams shl = new FrameLayout.LayoutParams(Math.round(coinSz * 0.75f), dp(9));
         shl.leftMargin = cl.leftMargin + Math.round(coinSz * 0.12f); shl.topMargin = cl.topMargin + coinSz - dp(2);
         logoF.addView(shadow, shl);
-        logoF.addView(coin, cl);
+        logoF.addView(coin, cl); coinBmp = cb;
+        View spark = new View(this); GradientDrawable spd = new GradientDrawable(); spd.setShape(GradientDrawable.OVAL);
+        spd.setGradientType(GradientDrawable.RADIAL_GRADIENT); spd.setColors(new int[]{0xFFFFFFFF, 0xCCF2A6E6, 0x00E070D0}); spd.setGradientRadius(dp(9));
+        spark.setBackground(spd); spark.setVisibility(View.INVISIBLE); sparkV = spark;
+        FrameLayout.LayoutParams spl = new FrameLayout.LayoutParams(dp(18), dp(18));
+        spl.leftMargin = Math.round(LW * 150f / 180f) - dp(9); spl.topMargin = Math.round(LH * 40f / 164f) - dp(9);
+        logoF.addView(spark, spl);
         int LHx = Math.max(LH, shl.topMargin + dp(10));
         body.addView(logoF, mar(lp(LW, LHx, 0), 0, 22, 0, 22));
         coin.post(new Runnable() { public void run() { spinCoin(1); } });
@@ -479,6 +531,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
             ui.removeCallbacks(dotsTick);
             formBox.setVisibility(on ? View.GONE : View.VISIBLE);
             signBox.setVisibility(on ? View.VISIBLE : View.GONE);
+            if (!on && coinSet == null) stopCoin();
             if (on) { signId.setText(id); signStep.setText(""); dotN = 0; signDots.setText("Connecting to Yazak! as " + id); ui.post(dotsTick); }
         } });
     }
@@ -771,7 +824,7 @@ public class MainActivity extends Activity implements Mqtt.Listener {
                         try { mm.subscribe(P + "r/" + roomKey(rr) + "/m", 0); mm.subscribe(P + "r/" + roomKey(rr) + "/c", 0); mm.subscribe(P + "r/" + roomKey(rr) + "/i", 0); } catch (Exception e) { }
                     } }).start();
                     pubPresence();
-                } else { signing = false; showSigning(false, ""); showFriends(); }
+                } else { celebrate(new Runnable() { public void run() { signing = false; showSigning(false, ""); showFriends(); } }); }
             } });
             startHeartbeat();
         } catch (Exception e) {
